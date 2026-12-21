@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#0A0912">
+<meta name="description" content="Walkie Talkie: la stanza sempre accesa con i tuoi amici. Premi per parlare, spegni per restare, attiva il radar per vedere dove sono.">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Walkie Talkie">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<title>Walkie Talkie</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main id="app">
+
+  <!-- HOME: nome, crea o entra in una stanza -->
+  <section id="view-home" class="view">
+    <div class="hero">
+      <svg class="logo" aria-hidden="true" viewBox="0 0 120 120" width="96" height="96">
+        <circle cx="60" cy="60" r="57" fill="none" stroke="#A78BFA" stroke-opacity="0.30"/>
+        <circle cx="60" cy="60" r="42" fill="none" stroke="#A78BFA" stroke-opacity="0.45"/>
+        <circle cx="60" cy="60" r="27" fill="none" stroke="#A78BFA" stroke-opacity="0.65"/>
+        <circle cx="60" cy="60" r="12" fill="#7C4DFF" fill-opacity="0.35" stroke="#A78BFA"/>
+        <circle cx="60" cy="60" r="4" fill="#C4B5FD"/>
+        <circle cx="94" cy="38" r="3" fill="#E9D5FF"/>
+        <circle cx="32" cy="80" r="3" fill="#E9D5FF"/>
+      </svg>
+      <h1>Walkie Talkie</h1>
+      <p class="muted">La stanza sempre accesa con i tuoi amici. Premi per parlare, spegni per restare.</p>
+    </div>
+
+    <form id="form-home" class="stack" autocomplete="off">
+      <label class="field">
+        <span class="label">Il tuo nome</span>
+        <input id="name" type="text" maxlength="24" placeholder="Come ti chiamano gli amici?" required>
+      </label>
+
+      <div id="invite-box" class="card" hidden>
+        <span class="label">Invito ricevuto</span>
+        <p id="invite-title" class="big"></p>
+        <button id="btn-invite" class="btn primary" type="submit" data-action="invite">Entra nella stanza</button>
+      </div>
+
+      <div id="create-box" class="stack">
+        <label class="field">
+          <span class="label">Nome della nuova stanza</span>
+          <input id="roomName" type="text" maxlength="24" value="Frequenza" required>
+        </label>
+        <div id="chips" class="chips" role="group" aria-label="Nomi suggeriti"></div>
+        <button class="btn primary" type="submit" data-action="create">Crea la stanza</button>
+      </div>
+
+      <div id="join-box" class="stack">
+        <div class="divider"><span>oppure</span></div>
+        <label class="field">
+          <span class="label">Ho un codice o un link d’invito</span>
+          <input id="joinCode" type="text" placeholder="es. frequenza-4821" autocapitalize="off" autocorrect="off" spellcheck="false">
+        </label>
+        <button class="btn ghost" type="submit" data-action="join">Entra con il codice</button>
+      </div>
+
+      <button id="btn-last" class="btn ghost" type="button" hidden></button>
+    </form>
+    <p class="fine">Le stanze vivono solo mentre qualcuno è dentro. Voce e posizione non vengono salvate.</p>
+  </section>
+
+  <!-- STANZA -->
+  <section id="view-room" class="view" hidden>
+    <header class="bar">
+      <button id="btn-leave" class="icon-btn" type="button" aria-label="Esci dalla stanza">
+        <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg>
+      </button>
+      <div class="titles">
+        <h2 id="roomTitle">Frequenza</h2>
+        <p id="roomSub" class="muted small">Connessione…</p>
+      </div>
+      <button id="btn-share" class="icon-btn" type="button" aria-label="Invita gli amici">
+        <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 15V4M8 8l4-4 4 4"/><path d="M5 12v6a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-6"/></svg>
+      </button>
+    </header>
+
+    <div class="tabs" role="group" aria-label="Sezioni">
+      <button id="tab-talk" type="button" aria-pressed="true">Stanza</button>
+      <button id="tab-radar" type="button" aria-pressed="false">Radar</button>
+    </div>
+
+    <div id="pane-talk" class="pane">
+      <ul id="members" class="members" aria-label="Chi è nella stanza"></ul>
+      <div class="talk-wrap">
+        <button id="talk" class="talk" type="button" aria-pressed="false">
+          <svg id="ico-mic" viewBox="0 0 24 24" width="44" height="44" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="3" width="6" height="12" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/><path id="mic-slash" d="M4 4l16 16"/></svg>
+          <span id="talk-label">Walkie spento</span>
+        </button>
+        <p id="talk-hint" class="muted center">Sei nella stanza ma non parli. Tocca per accendere il walkie.</p>
+        <p class="fine center">Con gli altoparlanti si può creare eco: meglio le cuffie.</p>
+        <p id="room-code" class="fine center"></p>
+      </div>
+    </div>
+
+    <div id="pane-radar" class="pane" hidden>
+      <div class="radar-box"><canvas id="radar" aria-label="Radar con la posizione degli amici" role="img"></canvas></div>
+      <p id="radar-status" class="muted center small">Il radar è spento.</p>
+      <ul id="radar-list" class="rlist"></ul>
+      <button id="btn-radar" class="btn primary" type="button" aria-pressed="false">Attiva il radar</button>
+      <button id="btn-ghost" class="switch-row" type="button" role="switch" aria-checked="false">
+        <span class="sw-text"><strong>Modalità fantasma</strong><small id="ghost-text">Gli amici ti vedono sul radar</small></span>
+        <span class="sw" aria-hidden="true"><span class="knob"></span></span>
+      </button>
+    </div>
+  </section>
+</main>
+<div id="toast" role="status" aria-live="polite"></div>
+<script src="app.js"></script>
+</body>
+</html>
