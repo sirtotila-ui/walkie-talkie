@@ -113,6 +113,23 @@ async function until(fn, ms = 6000, what = 'condizione') {
     assert.equal(m.mic, false);
   });
 
+  await test('il ping in ms compare nella stanza', async () => {
+    await until(async () => / · \d+ ms/.test(await B.textContent('#roomSub')), 6000, 'ping visibile');
+  });
+
+  await test('buffer di ascolto: dopo una raffica di pacchetti il ritardo rientra', async () => {
+    const r = await B.evaluate(async () => {
+      const mk = () => { const b = new ArrayBuffer(2 + 640 * 2); new DataView(b).setUint16(0, 999, true); return b; };
+      for (let i = 0; i < 14; i++) window.__wt.playChunk(mk()); // 560 ms di voce tutti insieme
+      const start = window.__wt.ahead(999);
+      for (let i = 0; i < 100; i++) { await new Promise((res) => setTimeout(res, 40)); window.__wt.playChunk(mk()); } // 4 s a ritmo normale
+      return { start, end: window.__wt.ahead(999), state: window.__wt.ctxState() };
+    });
+    assert.equal(r.state, 'running');
+    assert(r.start > 0.4 && r.start <= 0.9, 'dopo la raffica ' + r.start);
+    assert(r.end < 0.3, 'ritardo finale ' + r.end);
+  });
+
   await test('radar: i due si vedono con la distanza giusta (~1,3 km)', async () => {
     await A.click('#tab-radar');
     await B.click('#tab-radar');

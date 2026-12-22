@@ -149,8 +149,9 @@ async function test(name, fn) {
   });
 
   await test('ping/pong', async () => {
-    A.send({ t: 'ping' });
-    await A.waitFor('pong');
+    A.send({ t: 'ping', ts: 12345 });
+    const p = await A.waitFor('pong');
+    assert.equal(p.ts, 12345, 'il pong deve restituire il timestamp');
   });
 
   await test('stanze isolate: audio non passa tra stanze diverse', async () => {

@@ -204,7 +204,7 @@ wss.on('connection', (ws) => {
         }, wait);
       }
     } else if (m.t === 'ping') {
-      send(c, JSON.stringify({ t: 'pong' }));
+      send(c, JSON.stringify({ t: 'pong', ts: typeof m.ts === 'number' ? m.ts : undefined }));
     }
   });
 

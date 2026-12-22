@@ -13,7 +13,12 @@
   const OUT_RATE = 16000;
   const CHUNK = 640; // 40 ms
   const stats = { tx: 0, rx: 0 };
-  window.__wt = { stats, members: () => [...members.values()], dropSocket: () => { try { ws && ws.close(); } catch (e) { /* ignore */ } }, myId: () => myId };
+  window.__wt = {
+    stats, members: () => [...members.values()], myId: () => myId,
+    dropSocket: () => { try { ws && ws.close(); } catch (e) { /* ignore */ } },
+    playChunk: (b) => playChunk(b), ctxState: () => (ctx ? ctx.state : 'none'),
+    ahead: (id) => (ctx ? (playhead.get(id) || 0) - ctx.currentTime : 0),
+  };
 
   // ---------- utilità ----------
   function store(k, v) { try { if (v === undefined) return localStorage.getItem(k); localStorage.setItem(k, v); } catch (e) { return null; } return null; }
@@ -64,6 +69,7 @@
   store('wt_color', color);
   let roomId = '';
   let ws = null, connected = false, leaving = false, backoff = 1000, myId = 0, inRoom = false;
+  let rtt = 0, downSince = 0; // ping (ms) e da quando non siamo collegati
   const members = new Map();
   let micOn = false, radarOn = false, ghost = false, myLoc = null;
   let lastSentLoc = 0, geoWatch = null, wake = null;
@@ -177,9 +183,14 @@ registerProcessor('pcm-capture',PCMCapture);`;
     s.connect(master);
     const now = ctx.currentTime;
     let t = playhead.get(id) || 0;
-    if (t < now + 0.02 || t > now + 0.7) t = now + 0.1; // (ri)parte con 100 ms di margine
+    if (t < now + 0.02) t = now + 0.12; // sotto-riempimento: riparte con 120 ms di margine
+    const ahead = t - now;
+    if (ahead > 0.9) return; // sicurezza: ritardo enorme, scarta il pacchetto
+    // se la rete manda i pacchetti a raffica il ritardo si accumula: accelero un filo per riprenderlo, senza tagliare parole
+    const rate = ahead > 0.22 ? 1.15 : 1;
+    s.playbackRate.value = rate;
     s.start(t);
-    playhead.set(id, t + ab.duration);
+    playhead.set(id, t + ab.duration / rate);
     const ts = performance.now();
     talkStamp.set(id, ts);
     lastRemoteAudio = ts;
@@ -269,7 +280,8 @@ registerProcessor('pcm-capture',PCMCapture);`;
     };
     sock.onclose = () => {
       if (ws !== sock || leaving) return;
-      connected = false;
+      connected = false; rtt = 0;
+      if (!downSince) downSince = Date.now();
       updateSub();
       setTimeout(() => { if (!leaving && inRoom) connect(); }, backoff);
       backoff = Math.min(backoff * 2, 8000);
@@ -279,12 +291,19 @@ registerProcessor('pcm-capture',PCMCapture);`;
 
   function onJson(m) {
     if (m.t === 'welcome') {
-      myId = m.id; connected = true;
+      myId = m.id; connected = true; downSince = 0;
+      sendJson({ t: 'ping', ts: Date.now() });
       setMembers(m.members);
       sendState();
       if (radarOn && !ghost && myLoc) pushLoc(true);
     } else if (m.t === 'members') {
       setMembers(m.members);
+    } else if (m.t === 'pong') {
+      if (typeof m.ts === 'number') {
+        const d = Math.max(0, Date.now() - m.ts);
+        rtt = rtt ? Math.round(rtt * 0.6 + d * 0.4) : d;
+        updateSub();
+      }
     } else if (m.t === 'error') {
       const msg = { full: 'La stanza è piena (massimo 12 persone).', bad_room: 'Codice stanza non valido.', busy: 'Il servizio è pieno, riprova tra poco.' }[m.code] || 'Errore di connessione.';
       toast(msg);
@@ -292,7 +311,8 @@ registerProcessor('pcm-capture',PCMCapture);`;
     }
   }
 
-  setInterval(() => { if (inRoom) sendJson({ t: 'ping' }); }, 20000);
+  setInterval(() => { if (inRoom) sendJson({ t: 'ping', ts: Date.now() }); }, 5000);
+  setInterval(() => { if (inRoom && !connected) updateSub(); }, 1000);
   // se sei fermo il GPS non manda aggiornamenti: rimandiamo noi la posizione ogni tanto, così il radar non si "spegne"
   setInterval(() => { if (inRoom && radarOn && !ghost && myLoc) pushLoc(true); }, 5000);
 
@@ -302,7 +322,7 @@ registerProcessor('pcm-capture',PCMCapture);`;
     if (!n) { $('name').focus(); return toast('Scrivi il tuo nome per entrare.'); }
     if (!validRoom(id)) return toast('Codice stanza non valido.');
     name = n; store('wt_name', name); store('wt_last', id);
-    roomId = id; leaving = false; inRoom = true; members.clear(); myId = 0; connected = false;
+    roomId = id; leaving = false; inRoom = true; members.clear(); myId = 0; connected = false; rtt = 0; downSince = Date.now();
     ensureCtx(); // va creato dentro il tocco dell'utente, altrimenti l'audio resta bloccato
     $('view-home').hidden = true;
     $('view-room').hidden = false;
@@ -355,8 +375,10 @@ registerProcessor('pcm-capture',PCMCapture);`;
 
   function updateSub() {
     const n = members.size;
-    $('roomSub').textContent = !connected ? (myId ? 'Riconnessione…' : 'Connessione…')
-      : (n <= 1 ? 'Sei solo: invita gli amici' : n + ' nella stanza');
+    $('roomSub').textContent = !connected
+      ? (downSince && Date.now() - downSince > 5000 ? 'Il server si sta svegliando… può volerci un minuto'
+        : (myId ? 'Riconnessione…' : 'Connessione…'))
+      : (n <= 1 ? 'Sei solo: invita gli amici' : n + ' nella stanza') + (rtt ? ' · ' + rtt + ' ms' : '');
     $('room-code').textContent = 'Codice stanza: ' + roomId;
   }
 

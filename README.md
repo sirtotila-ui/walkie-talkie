@@ -34,7 +34,8 @@ Ti dà un indirizzo `https://….trycloudflare.com`: mandalo agli amici.
 **2. Metterlo online per davvero** (Render, Railway, Fly.io o qualunque server con Node 18+)
 
 - Il comando di avvio è `npm start`, la porta arriva dalla variabile `PORT`.
-- Su Render: "New Web Service" dal repository, il file `render.yaml` è già pronto.
+- Su Render: **New + → Blueprint**, scegli il repository. Il file `render.yaml` crea il servizio in Europa (Frankfurt). Se invece usi "New Web Service" il file viene ignorato e la regione di default è Oregon (USA): la voce arriva con più ritardo. La regione non si può cambiare dopo, bisogna ricreare il servizio.
+- Il piano gratuito di Render si addormenta dopo 15 minuti senza traffico e riparte in circa un minuto. Per tenerlo sveglio basta un controllo gratuito (cron-job.org o UptimeRobot) che apre `https://IL-TUO-LINK/health` ogni 10 minuti; con un solo servizio le 750 ore gratuite al mese bastano. Con un piano a pagamento non si addormenta mai.
 - Serve un servizio che supporti i WebSocket (tutti quelli sopra lo fanno).
 
 Su iPhone: apri il link in Safari, Condividi → "Aggiungi alla schermata Home". Su Android: Chrome → "Installa app".
