@@ -264,8 +264,20 @@ registerProcessor('pcm-capture',PCMCapture);`;
   function sendJson(o) { if (ws && ws.readyState === 1) ws.send(JSON.stringify(o)); }
   function sendState() { sendJson({ t: 'state', mic: micOn, radar: radarOn, ghost }); }
 
+  // Server della voce: lo stesso sito, oppure l'indirizzo scritto in config.js (app su Vercel, server su Render).
+  const SERVER = (() => {
+    const v = String(window.WALKIE_SERVER || '').trim().replace(/\/+$/, '');
+    return /^https?:\/\/[^\s/]+$/i.test(v) ? v : '';
+  })();
+  function wsUrl() {
+    if (SERVER) return SERVER.replace(/^http/i, 'ws') + '/ws';
+    return (location.protocol === 'https:' ? 'wss:' : 'ws:') + '//' + location.host + '/ws';
+  }
+  // Sveglia il server appena si apre l'app: il piano gratuito di Render si addormenta senza traffico.
+  if (SERVER) { try { fetch(SERVER + '/health', { mode: 'no-cors', cache: 'no-store' }).catch(() => {}); } catch (e) { /* ignora */ } }
+
   function connect() {
-    const sock = new WebSocket((location.protocol === 'https:' ? 'wss:' : 'ws:') + '//' + location.host + '/ws');
+    const sock = new WebSocket(wsUrl());
     sock.binaryType = 'arraybuffer';
     ws = sock;
     sock.onopen = () => {
@@ -607,6 +619,15 @@ registerProcessor('pcm-capture',PCMCapture);`;
     });
   }
   window.addEventListener('resize', drawRadar);
+
+  // ---------- AVVISI E PRIVACY ----------
+  const sheet = $('sheet');
+  function openSheet() { sheet.hidden = false; $('sheet-ok').focus(); }
+  function closeSheet() { sheet.hidden = true; store('wt_ok', '1'); if (/#privacy/i.test(location.hash)) history.replaceState(null, '', location.pathname + location.search); }
+  $('sheet-ok').addEventListener('click', closeSheet);
+  $('sheet-open').addEventListener('click', openSheet);
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !sheet.hidden && store('wt_ok') === '1') closeSheet(); });
+  if (store('wt_ok') !== '1' || /#privacy/i.test(location.hash)) openSheet();
 
   // ---------- PWA ----------
   if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {

@@ -9,6 +9,12 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="Walkie Talkie">
+<meta property="og:title" content="Walkie Talkie">
+<meta property="og:description" content="La stanza sempre accesa con i tuoi amici. Premi per parlare, spegni per restare.">
+<meta property="og:type" content="website">
+<meta property="og:image" content="https://eight-system.vercel.app/bright/walkie-talkie/app/anteprima.png">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="author" content="Manuel Esposito">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icons/icon-192.png">
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
@@ -67,6 +73,7 @@
       <button id="btn-last" class="btn ghost" type="button" hidden></button>
     </form>
     <p class="fine">Le stanze vivono solo mentre qualcuno è dentro. Voce e posizione non vengono salvate.</p>
+    <p class="credit">Un’app di <a href="https://eight-system.vercel.app/bright" target="_blank" rel="noopener">Bright Creations</a>. Creata da Manuel Esposito.<br><button id="sheet-open" class="linkbtn" type="button">Privacy e avvisi</button></p>
   </section>
 
   <!-- STANZA -->
@@ -114,7 +121,21 @@
     </div>
   </section>
 </main>
+<div id="sheet" class="sheet" role="dialog" aria-modal="true" aria-labelledby="sheet-title" hidden>
+  <div class="sheet-card">
+    <h2 id="sheet-title">Prima di entrare</h2>
+    <ul class="sheet-list">
+      <li><strong>Voce.</strong> Il microfono parte solo quando accendi il walkie. La voce passa dal server e non viene registrata.</li>
+      <li><strong>Posizione.</strong> Si usa solo se accendi il radar. Con la modalità fantasma gli altri non vedono dove sei. Il server non la salva.</li>
+      <li><strong>Stanze.</strong> Chi ha il codice o il link entra. Mandalo solo agli amici.</li>
+      <li><strong>Limiti.</strong> È una beta: può ritardare o fermarsi. Non è uno strumento di emergenza: per le emergenze chiama il 112. La beta è pensata per persone maggiorenni.</li>
+    </ul>
+    <p class="fine">Titolare: Manuel Esposito. Per domande o per far togliere dei dati: <a href="https://eight-system.vercel.app/contatti" target="_blank" rel="noopener">contatti</a>.</p>
+    <button id="sheet-ok" class="btn primary" type="button">Ho capito</button>
+  </div>
+</div>
 <div id="toast" role="status" aria-live="polite"></div>
+<script src="config.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

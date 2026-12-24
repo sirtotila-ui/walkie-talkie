@@ -61,3 +61,12 @@ test/browser.js      test in Chrome con due utenti, microfono e GPS finti
 npm test                 # test del server
 node test/browser.js     # test completo in Chrome (serve Chrome installato; CHROME=/percorso/chrome)
 ```
+
+## App su un altro sito (Vercel) e server su Render
+Il server della voce deve stare su un host con WebSocket (Render). L’app invece può stare su qualsiasi sito statico: basta copiare `public/` e scrivere l’indirizzo del server in `public/config.js`:
+
+```js
+window.WALKIE_SERVER = 'https://il-tuo-servizio.onrender.com';
+```
+
+Con `config.js` vuoto l’app parla con il sito che la serve. Prova completa con app e server separati: `CROSS=1 node test/browser.js`.
