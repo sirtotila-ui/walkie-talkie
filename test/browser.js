@@ -25,11 +25,21 @@ async function until(fn, ms = 6000, what = 'condizione') {
   throw new Error('timeout: ' + what);
 }
 
-// crea il profilo dalla home: nome, forma e colore dell'avatar (numeri da 1)
-async function makeProfile(P, name, glyph = 1, color = 1) {
+// avatar di prova: 10 numeri (viso, pelle, capelli, colore capelli, occhi, sopracciglia, bocca, accessorio, barba, sfondo)
+const AV_ANNA = [2, 3, 6, 5, 3, 2, 1, 4, 2, 3];
+const AV_BRUNO = [1, 5, 3, 2, 4, 1, 5, 2, 1, 5];
+const AV_CARLA = [3, 1, 5, 4, 2, 3, 0, 1, 0, 1];
+const AV_DARIO = [0, 6, 1, 0, 0, 0, 2, 5, 3, 4];
+const PART_TAB = { 0: 0, 1: 0, 2: 1, 3: 1, 4: 2, 5: 2, 6: 3, 8: 3, 7: 4, 9: 5 }; // in quale sezione dell'editor sta ogni parte
+// crea il profilo dalla home: nome e avatar scelto parte per parte nell'editor
+async function makeProfile(P, name, a = AV_BRUNO) {
   await P.fill('#name', name);
-  await P.click('#av-glyphs button:nth-child(' + glyph + ')');
-  await P.click('#av-colors button:nth-child(' + color + ')');
+  for (let tab = 0; tab < 6; tab++) {
+    await P.click('#av-tabs button:nth-child(' + (tab + 1) + ')');
+    for (const part of Object.keys(PART_TAB).filter((k) => PART_TAB[k] === tab)) {
+      await P.click('#av-opts button[data-part="' + part + '"][data-k="' + a[part] + '"]');
+    }
+  }
   await P.click('#btn-profile');
   await until(async () => !(await P.isHidden('#profile-card')), 6000, 'profilo creato');
 }
@@ -83,7 +93,9 @@ async function makeProfile(P, name, glyph = 1, color = 1) {
   const anna = await mk({ latitude: 44.4184, longitude: 12.2035, accuracy: 10 });
   const bruno = await mk({ latitude: 44.4274, longitude: 12.2135, accuracy: 10 }); // ~1,3 km
 
-  const A = anna.page, B = bruno.page;
+  const carla = await mk({ latitude: 44.42, longitude: 12.21, accuracy: 10 });
+  const dario = await mk({ latitude: 44.43, longitude: 12.22, accuracy: 10 });
+  const A = anna.page, B = bruno.page, C = carla.page, D = dario.page;
   let roomUrl;
 
   await test('la home chiede prima di creare il profilo', async () => {
@@ -91,9 +103,30 @@ async function makeProfile(P, name, glyph = 1, color = 1) {
     assert(!(await A.isHidden('#profile-new')), 'creazione profilo nascosta');
     assert(await A.isHidden('#form-home'), 'si può creare una stanza senza profilo');
     await A.fill('#name', 'Anna');
-    await A.click('#av-glyphs button:nth-child(5)');
-    await A.click('#av-colors button:nth-child(4)');
     await A.screenshot({ path: path.join(SHOTS, '00-profilo.png') });
+  });
+
+  await test('editor avatar: sei sezioni, anteprima, scelta e "Casuale"', async () => {
+    assert.equal(await A.locator('#av-tabs button').count(), 6);
+    assert.equal(await A.locator('#av-preview svg').count(), 1, 'manca l’anteprima');
+    const rows = [2, 2, 2, 2, 1, 1];
+    for (let t = 0; t < 6; t++) {
+      await A.click('#av-tabs button:nth-child(' + (t + 1) + ')');
+      assert.equal(await A.locator('#av-opts .av-row').count(), rows[t], 'righe nella sezione ' + t);
+      assert.equal(await A.getAttribute('#av-tabs button:nth-child(' + (t + 1) + ')', 'aria-selected'), 'true');
+      await A.screenshot({ path: path.join(SHOTS, 'editor-' + t + '.png') });
+    }
+    await A.click('#av-tabs button:nth-child(1)');
+    await A.click('#av-opts button[data-part="0"][data-k="2"]');
+    assert.equal(await A.getAttribute('#av-opts button[data-part="0"][data-k="2"]', 'aria-checked'), 'true');
+    assert.equal(await A.locator('#av-opts button[data-part="0"][aria-checked=true]').count(), 1);
+    const snap = async () => A.evaluate(() => [...document.querySelectorAll('#av-opts button[aria-checked=true]')].map((b) => b.dataset.part + ':' + b.dataset.k).join(','));
+    const first = await snap();
+    let changed = false;
+    for (let i = 0; i < 8 && !changed; i++) { await A.click('#av-rand'); changed = (await snap()) !== first; }
+    assert(changed, '"Casuale" non cambia niente');
+    // nessuna sezione esce dallo schermo
+    assert(await A.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), 'scroll orizzontale nell’editor');
   });
 
   await test('nomi non validi vengono rifiutati', async () => {
@@ -105,7 +138,7 @@ async function makeProfile(P, name, glyph = 1, color = 1) {
   });
 
   await test('Anna crea il profilo: poi nome e avatar sono bloccati', async () => {
-    await makeProfile(A, 'Anna', 5, 4);
+    await makeProfile(A, 'Anna', AV_ANNA);
     assert.equal(await A.textContent('#profile-name'), 'Anna');
     assert(await A.isHidden('#profile-new'), 'la creazione del profilo è ancora aperta');
     assert(await A.isHidden('#name'), 'il campo nome è ancora modificabile');
@@ -133,7 +166,7 @@ async function makeProfile(P, name, glyph = 1, color = 1) {
   await test('Bruno entra dal link d’invito', async () => {
     await B.goto(roomUrl);
     assert(!(await B.isHidden('#profile-new')), 'senza profilo non si deve poter entrare');
-    await makeProfile(B, 'Bruno', 8, 5);
+    await makeProfile(B, 'Bruno', AV_BRUNO);
     assert(!(await B.isHidden('#invite-box')), 'box invito nascosto');
     await B.click('#btn-invite');
     await until(async () => (await B.locator('#members .member').count()) === 2, 4000, 'due membri su B');
@@ -143,9 +176,9 @@ async function makeProfile(P, name, glyph = 1, color = 1) {
 
   await test('gli avatar scelti si vedono agli altri', async () => {
     const m = await B.evaluate(() => window.__wt.members().find((x) => x.name === 'Anna'));
-    assert.equal(m.g, 4); assert.equal(m.c, 3);
+    assert.deepEqual(m.a, AV_ANNA);
     const av = B.locator('#members .member:not(.me) .av');
-    assert.equal(await av.locator('svg').count(), 1, 'manca la forma dell’avatar');
+    assert.equal(await av.locator('svg').count(), 1, 'manca il personaggio dell’avatar');
     assert.equal(await av.evaluate((e) => getComputedStyle(e).getPropertyValue('--c').trim()), '#F0ABFC');
     await B.screenshot({ path: path.join(SHOTS, '02b-avatar.png') });
   });
@@ -307,7 +340,7 @@ async function makeProfile(P, name, glyph = 1, color = 1) {
     const P = await ctx.newPage();
     P.on('websocket', (w) => wsUrls.push(w.url()));
     await P.goto(roomUrl);
-    await makeProfile(P, 'Carla');
+    await makeProfile(P, 'Carla', AV_CARLA);
     await P.click('#btn-invite');
     await until(async () => (await P.locator('#members .member').count()) >= 2, 5000, 'Carla entra');
     assert(wsUrls.some((u) => u === 'ws://localhost:' + PORT + '/ws'), wsUrls.join(','));
@@ -317,7 +350,7 @@ async function makeProfile(P, name, glyph = 1, color = 1) {
 
   await test('profilo modificato a mano: il nome salvato non conta, conta quello firmato', async () => {
     const stored = JSON.parse(await A.evaluate(() => localStorage.getItem('wt_profile')));
-    stored.name = 'Hacker'; stored.g = 11; stored.c = 7;
+    stored.name = 'Hacker'; stored.a = AV_BRUNO.map(() => 0);
     const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
     await ctx.addInitScript((v) => { try { localStorage.setItem('wt_ok', '1'); localStorage.setItem('wt_profile', v); } catch (e) { /* ignora */ } }, JSON.stringify(stored));
     const P = await ctx.newPage();
@@ -326,7 +359,7 @@ async function makeProfile(P, name, glyph = 1, color = 1) {
     await ctx.close();
   });
 
-  await test('token manomesso: il server lo rifiuta e chiede di crearne uno nuovo', async () => {
+  await test('token manomesso: il server lo rifiuta subito e chiede di crearne uno nuovo', async () => {
     const stored = JSON.parse(await A.evaluate(() => localStorage.getItem('wt_profile')));
     const [body, sig] = stored.token.split('.');
     const t = JSON.parse(Buffer.from(body, 'base64url').toString()); t.n = 'Hacker';
@@ -335,13 +368,124 @@ async function makeProfile(P, name, glyph = 1, color = 1) {
     await ctx.addInitScript((v) => { try { localStorage.setItem('wt_ok', '1'); localStorage.setItem('wt_profile', v); } catch (e) { /* ignora */ } }, JSON.stringify(stored));
     const P = await ctx.newPage();
     await P.goto(BASE);
-    assert.equal(await P.textContent('#profile-name'), 'Hacker', 'il token falso mostra un altro nome');
-    await P.fill('#roomName', 'Prova');
-    await P.click('button[data-action=create]');
     await until(async () => !(await P.isHidden('#profile-new')), 6000, 'profilo rifiutato dal server');
     assert(/non è più valido/.test(await P.textContent('#toast')), await P.textContent('#toast'));
     assert.equal(await P.evaluate(() => localStorage.getItem('wt_profile')), '');
     await ctx.close();
+  });
+
+  await test('profilo del vecchio formato (avatar a simboli): si rifà tenendo lo stesso nome', async () => {
+    const tok = Buffer.from(JSON.stringify({ i: 'abc', n: 'Vecchio', g: 3, c: 2 })).toString('base64url') + '.firma';
+    const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+    await ctx.addInitScript((v) => { try { localStorage.setItem('wt_ok', '1'); localStorage.setItem('wt_profile', v); } catch (e) { /* ignora */ } }, JSON.stringify({ token: tok, name: 'Vecchio', g: 3, c: 2 }));
+    const P = await ctx.newPage();
+    await P.goto(BASE);
+    assert(!(await P.isHidden('#profile-new')), 'non chiede di ricreare il profilo');
+    assert.equal(await P.inputValue('#name'), 'Vecchio');
+    assert(/avatar sono cambiati/.test(await P.textContent('#toast')), await P.textContent('#toast'));
+    await ctx.close();
+  });
+
+  // ---- elenco stanze e accessi (Carla, Dario, Anna e Bruno) ----
+  await test('elenco stanze: Carla vede Il Covo con Bruno dentro e l’accesso aperto', async () => {
+    await C.goto(BASE);
+    await makeProfile(C, 'Carla', AV_CARLA);
+    const card = C.locator('#lobby-list .room[data-room^="il-covo"]');
+    await until(async () => (await card.count()) === 1, 6000, 'stanza nell’elenco');
+    assert(/Aperta/.test(await card.textContent()));
+    assert(/Bruno/.test(await card.locator('.room-names').textContent()));
+    assert.equal(await card.locator('.av-stack .av').count(), 1);
+    assert.equal((await card.locator('button').textContent()).trim(), 'Entra');
+    await until(async () => /1 stanza/.test(await C.textContent('#lobby-status')), 3000, 'conteggio');
+    assert(await C.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), 'scroll orizzontale nella home');
+    await C.screenshot({ path: path.join(SHOTS, '11-elenco.png') });
+  });
+
+  await test('Carla crea una stanza con password: senza password non parte', async () => {
+    await C.fill('#roomName', 'Cassaforte');
+    await C.click('#mode-create .seg button[data-mode=password]');
+    assert(await C.isVisible('#mode-create input[type=password]'), 'manca il campo password');
+    await C.click('button[data-action=create]');
+    assert(/da 4 a 32/.test(await C.textContent('#toast')), await C.textContent('#toast'));
+    assert(await C.isHidden('#view-room'), 'è partita senza password');
+    await C.screenshot({ path: path.join(SHOTS, '12-crea-password.png') });
+    await C.fill('#mode-create input[type=password]', 'sesamo99');
+    await C.click('button[data-action=create]');
+    await until(async () => !(await C.isHidden('#view-room')), 4000, 'vista stanza');
+    await until(async () => (await C.evaluate(() => window.__wt.mode())) === 'password' && (await C.evaluate(() => window.__wt.host())) === (await C.evaluate(() => window.__wt.myId())) && (await C.evaluate(() => window.__wt.myId())) > 0, 5000, 'Carla è host di una stanza con password');
+    assert(!(await C.isHidden('#btn-access')));
+    assert.equal(await C.locator('#btn-access.locked').count(), 1);
+    assert.equal(await C.locator('#members .member.host').count(), 1);
+    await C.screenshot({ path: path.join(SHOTS, '13-stanza-password.png') });
+  });
+
+  await test('Dario vede il lucchetto: password sbagliata no, giusta sì', async () => {
+    await D.goto(BASE);
+    await makeProfile(D, 'Dario', AV_DARIO);
+    const card = D.locator('#lobby-list .room[data-room^="cassaforte"]');
+    await until(async () => (await card.count()) === 1, 6000, 'Cassaforte nell’elenco');
+    assert(/Password/.test(await card.textContent()));
+    assert(/Carla/.test(await card.locator('.room-names').textContent()), 'chi c’è dentro non si vede');
+    assert(/password/i.test(await card.locator('button').textContent()));
+    await D.screenshot({ path: path.join(SHOTS, '14-elenco-lucchetto.png') });
+    await card.locator('button').click();
+    await until(async () => !(await D.isHidden('#pw-sheet')), 2000, 'richiesta password');
+    await D.fill('#pwIn', 'sbagliata1');
+    await D.click('#pw-go');
+    await until(async () => !(await D.isHidden('#pw-sheet')) && /sbagliata/.test(await D.textContent('#pw-sub')) && (await D.isHidden('#view-room')), 6000, 'password sbagliata rifiutata');
+    await D.screenshot({ path: path.join(SHOTS, '15-password-sbagliata.png') });
+    await D.fill('#pwIn', 'sesamo99');
+    await D.click('#pw-go');
+    await until(async () => (await D.locator('#members .member').count()) === 2, 6000, 'Dario entra');
+    assert(await D.isHidden('#pw-sheet'));
+    assert.equal(await D.locator('#members .member.host').count(), 1);
+    await until(async () => (await C.locator('#members .member').count()) === 2, 4000, 'Carla vede Dario');
+  });
+
+  await test('chi gestisce la stanza passa a "su richiesta"; Anna chiede di entrare e Carla accetta', async () => {
+    await D.click('#btn-access');
+    assert(await D.isHidden('#acc-sheet'), 'un non-host apre il cambio di accesso');
+    await C.click('#btn-access');
+    await until(async () => !(await C.isHidden('#acc-sheet')), 2000, 'scheda accesso');
+    await C.click('#mode-edit .seg button[data-mode=request]');
+    await C.screenshot({ path: path.join(SHOTS, '16-cambio-accesso.png') });
+    await C.click('#acc-save');
+    await until(async () => (await C.evaluate(() => window.__wt.mode())) === 'request', 4000, 'accesso su richiesta');
+    await until(async () => (await D.evaluate(() => window.__wt.mode())) === 'request', 4000, 'Dario lo vede');
+    const card = A.locator('#lobby-list .room[data-room^="cassaforte"]');
+    await until(async () => (await card.count()) === 1 && /Su richiesta/.test(await card.textContent()), 6000, 'Anna vede la stanza su richiesta');
+    assert(/Chiedi/.test(await card.locator('button').textContent()));
+    await card.locator('button').click();
+    await until(async () => !(await A.isHidden('#wait')), 4000, 'Anna in attesa');
+    assert(await A.isHidden('#room-main'), 'Anna vede la stanza prima di essere accettata');
+    await A.screenshot({ path: path.join(SHOTS, '17-attesa.png') });
+    await until(async () => (await C.locator('#knocks li').count()) === 1, 4000, 'richiesta a Carla');
+    assert(/Anna chiede di entrare/.test(await C.textContent('#knocks')));
+    assert.equal(await D.locator('#knocks li').count(), 0, 'la richiesta è arrivata a un non-host');
+    await C.screenshot({ path: path.join(SHOTS, '18-richiesta.png') });
+    await C.click('#knocks .yes');
+    await until(async () => (await A.locator('#members .member').count()) === 3, 5000, 'Anna entra');
+    assert(await A.isHidden('#wait')); assert(!(await A.isHidden('#room-main')));
+    assert.equal(await C.locator('#knocks li').count(), 0);
+  });
+
+  await test('Bruno chiede di entrare e Carla rifiuta: resta fuori e lo sa', async () => {
+    await B.click('#btn-leave');
+    const card = B.locator('#lobby-list .room[data-room^="cassaforte"]');
+    await until(async () => (await card.count()) === 1, 6000, 'Cassaforte nell’elenco di Bruno');
+    await card.locator('button').click();
+    await until(async () => (await C.locator('#knocks li').count()) === 1, 4000, 'richiesta di Bruno');
+    assert(/Bruno/.test(await C.textContent('#knocks')));
+    await C.click('#knocks .no');
+    await until(async () => !(await B.isHidden('#view-home')) && (await B.isHidden('#wait')), 5000, 'Bruno fuori');
+    assert(/rifiutato/.test(await B.textContent('#toast')), await B.textContent('#toast'));
+    assert.equal(await C.locator('#members .member').count(), 3);
+  });
+
+  await test('elenco dal vivo: quando tutti escono, la stanza sparisce dall’elenco', async () => {
+    await A.click('#btn-leave'); await D.click('#btn-leave'); await C.click('#btn-leave');
+    await until(async () => (await B.locator('#lobby-list .room').count()) === 0, 6000, 'elenco vuoto');
+    assert(!(await B.isHidden('#lobby-empty')), 'manca il messaggio di elenco vuoto');
   });
 
   await test('si può eliminare il profilo da questo telefono (con conferma)', async () => {
@@ -358,7 +502,7 @@ async function makeProfile(P, name, glyph = 1, color = 1) {
   });
 
   await test('nessun errore JavaScript nelle pagine', async () => {
-    const all = [...anna.errors, ...bruno.errors].filter((e) => !/favicon|Failed to load resource.*404/i.test(e));
+    const all = [...anna.errors, ...bruno.errors, ...carla.errors, ...dario.errors].filter((e) => !/favicon|Failed to load resource.*404/i.test(e));
     assert.equal(all.length, 0, all.join('\n'));
   });
 

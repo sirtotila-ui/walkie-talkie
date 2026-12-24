@@ -49,11 +49,18 @@
         <input id="name" type="text" maxlength="20" placeholder="Come ti chiamano gli amici?" autocomplete="off" autocapitalize="words" spellcheck="false">
       </label>
       <div class="av-pick">
-        <div id="av-preview" class="av lg"></div>
-        <div class="av-pick-t"><span class="label">Avatar</span><small class="muted">Scegli la forma e il colore</small></div>
+        <div id="av-preview" class="av xl"></div>
+        <div class="av-pick-t">
+          <span class="label">Il tuo avatar</span>
+          <small class="muted">Personalizzalo come vuoi</small>
+          <button id="av-rand" class="btn ghost mini" type="button">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="4"/><circle cx="9" cy="9" r="1" fill="currentColor"/><circle cx="15" cy="15" r="1" fill="currentColor"/><circle cx="15" cy="9" r="1" fill="currentColor"/><circle cx="9" cy="15" r="1" fill="currentColor"/></svg>
+            Casuale
+          </button>
+        </div>
       </div>
-      <div id="av-glyphs" class="av-grid" role="radiogroup" aria-label="Forma dell’avatar"></div>
-      <div id="av-colors" class="av-colors" role="radiogroup" aria-label="Colore dell’avatar"></div>
+      <div id="av-tabs" class="av-tabs" role="tablist" aria-label="Parti dell’avatar"></div>
+      <div id="av-opts" class="av-opts"></div>
       <button id="btn-profile" class="btn primary" type="button">Crea il profilo</button>
     </section>
 
@@ -69,12 +76,19 @@
         <button id="btn-invite" class="btn primary" type="submit" data-action="invite">Entra nella stanza</button>
       </div>
 
+      <div id="lobby-box" class="stack">
+        <div class="lobby-h"><span class="label">Stanze attive</span><small id="lobby-status" class="muted">Mi collego…</small></div>
+        <ul id="lobby-list" class="rooms" aria-label="Stanze attive"></ul>
+        <p id="lobby-empty" class="muted small center" hidden>Nessuna stanza attiva adesso. Creane una qui sotto.</p>
+      </div>
+
       <div id="create-box" class="stack">
         <label class="field">
           <span class="label">Nome della nuova stanza</span>
           <input id="roomName" type="text" maxlength="24" value="Frequenza" required>
         </label>
         <div id="chips" class="chips" role="group" aria-label="Nomi suggeriti"></div>
+        <div id="mode-create"></div>
         <button class="btn primary" type="submit" data-action="create">Crea la stanza</button>
       </div>
 
@@ -89,7 +103,7 @@
 
       <button id="btn-last" class="btn ghost" type="button" hidden></button>
     </form>
-    <p class="fine">Le stanze vivono solo mentre qualcuno è dentro. Voce e posizione non vengono salvate. Nome e avatar restano sul tuo telefono.</p>
+    <p class="fine">Le stanze vivono solo mentre qualcuno è dentro. Nell’elenco si vede chi c’è dentro, anche nelle stanze con il lucchetto. Voce e posizione non vengono salvate.</p>
     <p class="credit">Un’app di <a href="https://eight-system.vercel.app/bright" target="_blank" rel="noopener">Bright Creations</a>. Creata da Manuel Esposito.<br><button id="sheet-open" class="linkbtn" type="button">Privacy e avvisi</button></p>
   </section>
 
@@ -103,11 +117,22 @@
         <h2 id="roomTitle">Frequenza</h2>
         <p id="roomSub" class="muted small">Connessione…</p>
       </div>
+      <button id="btn-access" class="icon-btn" type="button" aria-label="Accesso alla stanza" hidden></button>
       <button id="btn-share" class="icon-btn" type="button" aria-label="Invita gli amici">
         <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 15V4M8 8l4-4 4 4"/><path d="M5 12v6a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-6"/></svg>
       </button>
     </header>
 
+    <ul id="knocks" class="knocks" aria-label="Richieste di ingresso" hidden></ul>
+
+    <div id="wait" class="card" hidden>
+      <span class="label">In attesa</span>
+      <p id="wait-title" class="big"></p>
+      <p class="muted small">Chi gestisce la stanza deve accettarti. Resta qui: ti avviso appena risponde.</p>
+      <button id="wait-cancel" class="btn ghost" type="button">Annulla la richiesta</button>
+    </div>
+
+    <div id="room-main" class="room-main">
     <div class="tabs" role="group" aria-label="Sezioni">
       <button id="tab-talk" type="button" aria-pressed="true">Stanza</button>
       <button id="tab-radar" type="button" aria-pressed="false">Radar</button>
@@ -136,6 +161,7 @@
         <span class="sw" aria-hidden="true"><span class="knob"></span></span>
       </button>
     </div>
+    </div>
   </section>
 </main>
 <div id="sheet" class="sheet" role="dialog" aria-modal="true" aria-labelledby="sheet-title" hidden>
@@ -145,12 +171,30 @@
       <li><strong>Voce.</strong> Il microfono parte solo quando accendi il walkie. La voce passa dal server e non viene registrata.</li>
       <li><strong>Posizione.</strong> Si usa solo se accendi il radar. Con la modalità fantasma gli altri non vedono dove sei. Il server non la salva.</li>
       <li><strong>Profilo.</strong> Nome e avatar si scelgono una volta sola: li firma il server e restano sul tuo telefono, il server non li salva. Gli altri della stanza li vedono.</li>
-      <li><strong>Stanze.</strong> Chi ha il codice o il link entra. Mandalo solo agli amici.</li>
+      <li><strong>Stanze.</strong> Chi crea la stanza sceglie l’accesso: aperta, con password o su richiesta. L’elenco delle stanze attive mostra a tutti chi c’è dentro (nome e avatar), anche nelle stanze con il lucchetto. Mai voce o posizione.</li>
       <li><strong>Limiti.</strong> È una beta: può ritardare o fermarsi. Non è uno strumento di emergenza: per le emergenze chiama il 112. La beta è pensata per persone maggiorenni.</li>
     </ul>
     <p class="fine">Titolare: Manuel Esposito. Per domande o per far togliere dei dati: <a href="https://eight-system.vercel.app/contatti" target="_blank" rel="noopener">contatti</a>.</p>
     <button id="sheet-ok" class="btn primary" type="button">Ho capito</button>
     <button id="profile-del" class="linkbtn" type="button" hidden>Elimina il profilo da questo telefono</button>
+  </div>
+</div>
+<div id="pw-sheet" class="sheet" role="dialog" aria-modal="true" aria-labelledby="pw-title" hidden>
+  <div class="sheet-card">
+    <h2 id="pw-title">Stanza con password</h2>
+    <p id="pw-sub" class="muted small"></p>
+    <input id="pwIn" type="password" placeholder="Password" maxlength="64" autocomplete="off">
+    <button id="pw-go" class="btn primary" type="button">Entra</button>
+    <button id="pw-cancel" class="linkbtn" type="button">Annulla</button>
+  </div>
+</div>
+<div id="acc-sheet" class="sheet" role="dialog" aria-modal="true" aria-labelledby="acc-title" hidden>
+  <div class="sheet-card">
+    <h2 id="acc-title">Accesso alla stanza</h2>
+    <p class="muted small">Chi è già dentro resta. Il nuovo accesso vale per chi entra da adesso.</p>
+    <div id="mode-edit"></div>
+    <button id="acc-save" class="btn primary" type="button">Salva</button>
+    <button id="acc-cancel" class="linkbtn" type="button">Annulla</button>
   </div>
 </div>
 <div id="toast" role="status" aria-live="polite"></div>

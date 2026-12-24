@@ -1,6 +1,6 @@
 'use strict';
 // Service worker minimo: l'interfaccia si apre anche con rete lenta. Voce e radar richiedono comunque la connessione.
-const CACHE = 'walkie-v3';
+const CACHE = 'walkie-v4';
 const SHELL = ['./', 'index.html', 'style.css', 'app.js', 'manifest.webmanifest', 'icons/icon-192.png', 'icons/icon-512.png'];
 
 self.addEventListener('install', (e) => {

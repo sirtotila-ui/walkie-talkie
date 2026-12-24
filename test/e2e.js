@@ -30,13 +30,15 @@ function client() {
 }
 
 // il profilo lo crea il server (register): serve a entrare nelle stanze
-async function reg(c, name, g = 0, col = 0) {
-  c.send({ t: 'register', name, g, c: col });
+const AV_MAX = [4, 8, 8, 8, 6, 4, 6, 6, 4, 8];
+const AV = (seed = 0) => AV_MAX.map((m, i) => (seed + i) % m);
+async function reg(c, name, a = AV(0)) {
+  c.send({ t: 'register', name, a });
   const p = await c.waitFor('profile', (x) => x.name === name);
   c.token = p.token;
   return p;
 }
-const join = (c, room) => c.send({ t: 'join', room, token: c.token });
+const join = (c, room, extra = {}) => c.send({ t: 'join', room, token: c.token, ...extra });
 
 async function test(name, fn) {
   try { await fn(); console.log('  ok   ' + name); }
@@ -44,7 +46,7 @@ async function test(name, fn) {
 }
 
 (async () => {
-  const srv = spawn('node', [path.join(__dirname, '..', 'server.js')], { env: { ...process.env, PORT: String(PORT) }, stdio: ['ignore', 'pipe', 'inherit'] });
+  const srv = spawn('node', [path.join(__dirname, '..', 'server.js')], { env: { ...process.env, PORT: String(PORT), KNOCK_TIMEOUT_MS: '1200', MAX_SIGNUPS_PER_IP: '500', MAX_NEW_ROOMS_PER_IP: '500' }, stdio: ['ignore', 'pipe', 'inherit'] });
   await new Promise((res, rej) => {
     srv.stdout.on('data', (d) => String(d).includes('ascolto') && res());
     srv.on('exit', () => rej(new Error('il server si è fermato')));
@@ -76,13 +78,13 @@ async function test(name, fn) {
   await Promise.all([A.open, B.open, C.open]);
 
   await test('join: welcome + members', async () => {
-    await reg(A, 'Anna', 4, 1);
+    await reg(A, 'Anna', AV(1));
     join(A, 'frequenza-1234');
     const w = await A.waitFor('welcome');
     assert(w.id > 0);
     assert.equal(w.members.length, 1);
     assert.equal(w.members[0].name, 'Anna');
-    await reg(B, 'Bruno', 7, 4);
+    await reg(B, 'Bruno', AV(2));
     join(B, 'frequenza-1234');
     const wb = await B.waitFor('welcome');
     assert.equal(wb.members.length, 2);
@@ -203,14 +205,14 @@ async function test(name, fn) {
 
   await test('profilo: il server restituisce nome, avatar e un token firmato', async () => {
     const x = client(); await x.open;
-    const p = await reg(x, 'Giulia', 3, 6);
-    assert.equal(p.g, 3); assert.equal(p.c, 6);
+    const p = await reg(x, 'Giulia', AV(3));
+    assert.deepEqual(p.a, AV(3));
     assert(/^[\w-]+\.[\w-]+$/.test(p.token), 'token strano');
     join(x, 'profili-0001');
     const w = await x.waitFor('welcome');
     assert.equal(w.members[0].name, 'Giulia');
-    assert.equal(w.members[0].g, 3); assert.equal(w.members[0].c, 6);
-    assert(!('color' in w.members[0]), 'il colore libero non esiste più');
+    assert.deepEqual(w.members[0].a, AV(3));
+    assert(!('g' in w.members[0]) && !('c' in w.members[0]) && !('color' in w.members[0]), 'i vecchi campi non esistono più');
     x.ws.close();
   });
 
@@ -223,12 +225,12 @@ async function test(name, fn) {
 
   await test('nome e avatar non si possono manomettere', async () => {
     const x = client(); await x.open;
-    const { token } = await reg(x, 'Onesto', 1, 1);
+    const { token } = await reg(x, 'Onesto', AV(4));
     const [body, sig] = token.split('.');
     const fake = JSON.parse(Buffer.from(body, 'base64url').toString());
     const tries = [
       Buffer.from(JSON.stringify({ ...fake, n: 'Hacker' })).toString('base64url') + '.' + sig, // nome cambiato, firma vecchia
-      Buffer.from(JSON.stringify({ ...fake, g: 5 })).toString('base64url') + '.' + sig, // avatar cambiato
+      Buffer.from(JSON.stringify({ ...fake, a: AV(5) })).toString('base64url') + '.' + sig, // avatar cambiato
       body + '.' + 'A'.repeat(sig.length), // firma inventata
       body, 'x.y.z', '', 12345,
     ];
@@ -244,38 +246,36 @@ async function test(name, fn) {
 
   await test('il nome non cambia nemmeno con messaggi inventati', async () => {
     const x = client(); await x.open;
-    await reg(x, 'Stabile', 2, 2);
+    await reg(x, 'Stabile', AV(6));
     join(x, 'profili-0004');
     await x.waitFor('welcome');
-    x.send({ t: 'state', mic: false, radar: false, ghost: false, name: 'Cambiato', g: 9, c: 7 });
+    x.send({ t: 'state', mic: false, radar: false, ghost: false, name: 'Cambiato', a: AV(7) });
     x.send({ t: 'rename', name: 'Cambiato' });
     await wait(200);
     const m = x.last('members') ? x.last('members').members : x.last('welcome').members;
-    assert.equal(m[0].name, 'Stabile'); assert.equal(m[0].g, 2); assert.equal(m[0].c, 2);
+    assert.equal(m[0].name, 'Stabile'); assert.deepEqual(m[0].a, AV(6));
     x.ws.close();
   });
 
-  await test('nomi non validi rifiutati alla creazione del profilo', async () => {
+  await test('nomi e avatar non validi rifiutati alla creazione del profilo', async () => {
     const x = client(); await x.open;
-    const bad = [['<b>Ciao</b>', 0, 0, 'bad_name'], ['x', 0, 0, 'bad_name'], ['Tu', 0, 0, 'bad_name'], ['  ', 0, 0, 'bad_name'], ['A'.repeat(21), 0, 0, 'bad_name'], ['Bello', 12, 0, 'bad_avatar']];
-    for (const [name, g, c, code] of bad.slice(0, 3)) {
-      x.send({ t: 'register', name, g, c });
-      assert.equal((await x.waitFor('error', (e) => e.code === code, 1500)).code, code, name);
+    const tooMany = AV(0).concat([0]), tooFew = AV(0).slice(0, 9), outOf = AV(0).map((v, i) => (i === 2 ? 8 : v)), neg = AV(0).map((v, i) => (i === 0 ? -1 : v)), frac = AV(0).map((v, i) => (i === 4 ? 1.5 : v)), str = AV(0).map((v, i) => (i === 9 ? '3' : v));
+    const bad = [
+      ['<b>Ciao</b>', AV(0), 'bad_name'], ['x', AV(0), 'bad_name'], ['Tu', AV(0), 'bad_name'], ['  ', AV(0), 'bad_name'], ['A'.repeat(21), AV(0), 'bad_name'],
+      ['Bello', tooMany, 'bad_avatar'], ['Bello', tooFew, 'bad_avatar'], ['Bello', outOf, 'bad_avatar'], ['Bello', neg, 'bad_avatar'],
+      ['Bello', frac, 'bad_avatar'], ['Bello', str, 'bad_avatar'], ['Bello', 'abc', 'bad_avatar'], ['Bello', null, 'bad_avatar'],
+    ];
+    for (const [name, a, code] of bad) {
       x.json.length = 0;
+      x.send({ t: 'register', name, a });
+      assert.equal((await x.waitFor('error', (e) => e.code === code, 1500)).code, code, name + ' ' + JSON.stringify(a));
     }
     x.ws.close();
-    const y = client(); await y.open;
-    for (const [name, g, c, code] of bad.slice(3)) {
-      y.send({ t: 'register', name, g, c });
-      assert.equal((await y.waitFor('error', (e) => e.code === code, 1500)).code, code, name);
-      y.json.length = 0;
-    }
-    y.ws.close();
   });
 
   await test('due persone con lo stesso nome nella stessa stanza si distinguono', async () => {
     const x = client(), y = client(); await Promise.all([x.open, y.open]);
-    await reg(x, 'Luca', 0, 0); await reg(y, 'luca', 1, 1);
+    await reg(x, 'Luca', AV(0)); await reg(y, 'luca', AV(1));
     join(x, 'doppi-0001'); await x.waitFor('welcome');
     join(y, 'doppi-0001'); await y.waitFor('welcome');
     const m = await x.waitFor('members', (q) => q.members.length === 2);
@@ -289,6 +289,254 @@ async function test(name, fn) {
     assert.equal(p.name, 'Niccolò Ré');
     x.ws.close();
   });
+
+  // ---- accesso alle stanze: password, richiesta, elenco ----
+  const mk = async (name, seed = 0) => { const c = client(); await c.open; await reg(c, name, AV(seed)); return c; };
+  const closeAll = (...cs) => cs.forEach((c) => { try { c.ws.close(); } catch (e) { /* ignore */ } });
+  const fresh = (c) => { c.json.length = 0; };
+  const reconnect = async (c) => { const n = client(); await n.open; n.token = c.token; return n; };
+
+  await test('stanza aperta: chi entra per primo è l’host e la modalità si vede', async () => {
+    const h = await mk('Capo', 1), v = await mk('Visitatore', 2);
+    join(h, 'aperta-0001');
+    const w = await h.waitFor('welcome');
+    assert.equal(w.mode, 'open'); assert.equal(w.host, w.id);
+    join(v, 'aperta-0001');
+    const wv = await v.waitFor('welcome');
+    assert.equal(wv.host, w.id); assert.equal(wv.mode, 'open');
+    const m = await h.waitFor('members', (q) => q.members.length === 2);
+    assert.equal(m.host, w.id);
+    closeAll(h, v);
+  });
+
+  await test('stanza con password: serve quella giusta e non si vede mai', async () => {
+    const h = await mk('Capo', 1), v = await mk('Visitatore', 2);
+    join(h, 'segreta-0001', { mode: 'password', pw: 'sesamo' });
+    const w = await h.waitFor('welcome');
+    assert.equal(w.mode, 'password');
+    join(v, 'segreta-0001');
+    assert.equal((await v.waitFor('error')).code, 'need_password');
+    fresh(v); join(v, 'segreta-0001', { pw: 'sbagliata' });
+    assert.equal((await v.waitFor('error')).code, 'bad_password');
+    assert(!v.last('welcome'));
+    fresh(v); join(v, 'segreta-0001', { pw: 'sesamo' });
+    const wv = await v.waitFor('welcome');
+    assert.equal(wv.members.length, 2); assert.equal(wv.mode, 'password'); assert.equal(wv.host, w.id);
+    assert(!JSON.stringify([...v.json, ...h.json]).includes('sesamo'), 'la password è uscita dal server');
+    closeAll(h, v);
+  });
+
+  await test('password troppo corta alla creazione: la stanza non nasce', async () => {
+    const h = await mk('Capo', 1);
+    join(h, 'corta-0001', { mode: 'password', pw: 'ab' });
+    assert.equal((await h.waitFor('error')).code, 'bad_pw_new');
+    fresh(h); join(h, 'corta-0001', { mode: 'password' });
+    assert.equal((await h.waitFor('error')).code, 'bad_pw_new');
+    closeAll(h);
+  });
+
+  await test('troppi tentativi con la password sbagliata: si blocca anche quella giusta', async () => {
+    const h = await mk('Capo', 1), v = await mk('Forzuto', 2);
+    join(h, 'forziere-0001', { mode: 'password', pw: 'giusta1' });
+    await h.waitFor('welcome');
+    for (let i = 0; i < 6; i++) {
+      fresh(v); join(v, 'forziere-0001', { pw: 'no' + i });
+      assert.equal((await v.waitFor('error')).code, 'bad_password');
+    }
+    fresh(v); join(v, 'forziere-0001', { pw: 'giusta1' });
+    assert.equal((await v.waitFor('error')).code, 'too_many');
+    closeAll(h, v);
+  });
+
+  await test('su richiesta: l’host riceve la richiesta e accetta', async () => {
+    const h = await mk('Host', 1), v = await mk('Bussa', 2);
+    join(h, 'richiesta-0001', { mode: 'request' });
+    await h.waitFor('welcome');
+    join(v, 'richiesta-0001');
+    await v.waitFor('waiting');
+    const k = await h.waitFor('knock');
+    assert.equal(k.name, 'Bussa'); assert.deepEqual(k.a, AV(2));
+    await wait(150);
+    assert(!v.last('welcome'), 'è entrato senza risposta');
+    h.send({ t: 'answer', kid: k.kid, ok: true });
+    const wv = await v.waitFor('welcome');
+    assert.equal(wv.members.length, 2);
+    await h.waitFor('knock_gone', (m) => m.kid === k.kid);
+    closeAll(h, v);
+  });
+
+  await test('su richiesta: il rifiuto lascia fuori', async () => {
+    const h = await mk('Host', 1), v = await mk('Bussa', 2);
+    join(h, 'rifiuto-0001', { mode: 'request' });
+    await h.waitFor('welcome');
+    join(v, 'rifiuto-0001');
+    const k = await h.waitFor('knock');
+    h.send({ t: 'answer', kid: k.kid, ok: false });
+    assert.equal((await v.waitFor('error')).code, 'denied');
+    await wait(150);
+    assert(!v.last('welcome'));
+    assert.equal(h.last('members') ? h.last('members').members.length : 1, 1);
+    closeAll(h, v);
+  });
+
+  await test('su richiesta: risponde solo l’host, la richiesta la vede solo lui', async () => {
+    const h = await mk('Host', 1), m = await mk('Membro', 2), v = await mk('Bussa', 3);
+    join(h, 'solohost-0001', { mode: 'request' });
+    await h.waitFor('welcome');
+    join(m, 'solohost-0001'); const km = await h.waitFor('knock');
+    h.send({ t: 'answer', kid: km.kid, ok: true });
+    await m.waitFor('welcome');
+    join(v, 'solohost-0001');
+    const k = await h.waitFor('knock', (q) => q.name === 'Bussa');
+    await wait(150);
+    assert(!m.last('knock'), 'la richiesta è arrivata a un non-host');
+    m.send({ t: 'answer', kid: k.kid, ok: true }); // non è l'host: ignorato
+    await wait(250);
+    assert(!v.last('welcome'), 'un non-host ha fatto entrare qualcuno');
+    h.send({ t: 'answer', kid: k.kid, ok: true });
+    await v.waitFor('welcome');
+    closeAll(h, m, v);
+  });
+
+  await test('su richiesta: senza risposta scade, e chi se ne va annulla la richiesta', async () => {
+    const h = await mk('Host', 1), v = await mk('Lento', 2), w = await mk('Fugge', 3);
+    join(h, 'scade-0001', { mode: 'request' });
+    await h.waitFor('welcome');
+    join(v, 'scade-0001');
+    const k = await h.waitFor('knock', (q) => q.name === 'Lento');
+    join(w, 'scade-0001');
+    const k2 = await h.waitFor('knock', (q) => q.name === 'Fugge');
+    w.ws.close();
+    await h.waitFor('knock_gone', (q) => q.kid === k2.kid);
+    assert.equal((await v.waitFor('error', () => true, 3000)).code, 'timeout');
+    await h.waitFor('knock_gone', (q) => q.kid === k.kid);
+    closeAll(h, v);
+  });
+
+  await test('chi è già stato accettato rientra senza bussare, anche dopo un calo di rete', async () => {
+    const h = await mk('Host', 1), v = await mk('Fisso', 2);
+    join(h, 'rientro-0001', { mode: 'request' });
+    await h.waitFor('welcome');
+    join(v, 'rientro-0001');
+    const k = await h.waitFor('knock');
+    h.send({ t: 'answer', kid: k.kid, ok: true });
+    await v.waitFor('welcome');
+    v.ws.close();
+    await h.waitFor('members', (q) => q.members.length === 1);
+    const v2 = await reconnect(v);
+    join(v2, 'rientro-0001');
+    const w = await v2.waitFor('welcome');
+    assert.equal(w.members.length, 2);
+    closeAll(h, v2);
+  });
+
+  await test('se l’host esce, il più anziano prende il suo posto e le richieste in attesa', async () => {
+    const h = await mk('Host', 1), m = await mk('Erede', 2), v = await mk('Bussa', 3);
+    join(h, 'eredita-0001', { mode: 'request' });
+    const wh = await h.waitFor('welcome');
+    join(m, 'eredita-0001'); const km = await h.waitFor('knock');
+    h.send({ t: 'answer', kid: km.kid, ok: true });
+    const wm = await m.waitFor('welcome');
+    assert.equal(wm.host, wh.id);
+    join(v, 'eredita-0001');
+    await h.waitFor('knock', (q) => q.name === 'Bussa');
+    h.ws.close();
+    const upd = await m.waitFor('members', (q) => q.members.length === 1);
+    assert.equal(upd.host, wm.id);
+    const list = await m.waitFor('knocks');
+    assert.equal(list.list.length, 1); assert.equal(list.list[0].name, 'Bussa');
+    m.send({ t: 'answer', kid: list.list[0].kid, ok: true });
+    await v.waitFor('welcome');
+    closeAll(m, v);
+  });
+
+  await test('se la stanza si svuota, chi aspettava riceve “closed”', async () => {
+    const h = await mk('Solo', 1), v = await mk('Bussa', 2);
+    join(h, 'chiusa-0001', { mode: 'request' });
+    await h.waitFor('welcome');
+    join(v, 'chiusa-0001');
+    await h.waitFor('knock');
+    h.ws.close();
+    assert.equal((await v.waitFor('error')).code, 'closed');
+    closeAll(v);
+  });
+
+  await test('l’host cambia l’accesso: gli altri no; chi è dentro rientra liberamente', async () => {
+    const h = await mk('Capo', 1), m = await mk('Dentro', 2), v = await mk('Fuori', 3);
+    join(h, 'cambio-0001'); await h.waitFor('welcome');
+    join(m, 'cambio-0001'); await m.waitFor('welcome');
+    m.send({ t: 'setmode', mode: 'password', pw: 'nuova123' });
+    await wait(200);
+    join(v, 'cambio-0001');
+    assert.equal((await v.waitFor('welcome')).mode, 'open', 'un non-host ha cambiato l’accesso');
+    v.ws.close();
+    fresh(h); h.send({ t: 'setmode', mode: 'password', pw: 'x' });
+    assert.equal((await h.waitFor('error')).code, 'bad_pw_new');
+    h.send({ t: 'setmode', mode: 'password', pw: 'nuova123' });
+    await m.waitFor('members', (q) => q.mode === 'password');
+    const f = await mk('Fuori2', 3);
+    join(f, 'cambio-0001');
+    assert.equal((await f.waitFor('error')).code, 'need_password');
+    m.ws.close();
+    const m2 = await reconnect(m);
+    join(m2, 'cambio-0001');
+    assert.equal((await m2.waitFor('welcome')).mode, 'password');
+    closeAll(h, m2, f);
+  });
+
+  await test('cambio di accesso con richieste in attesa: aperta fa entrare, password richiede la password', async () => {
+    const h = await mk('Capo', 1), a = await mk('Prima', 2), b = await mk('Seconda', 3);
+    join(h, 'attesa-0001', { mode: 'request' }); await h.waitFor('welcome');
+    join(a, 'attesa-0001'); join(b, 'attesa-0001');
+    await h.waitFor('knock', (q) => q.name === 'Prima'); await h.waitFor('knock', (q) => q.name === 'Seconda');
+    h.send({ t: 'setmode', mode: 'open' });
+    await a.waitFor('welcome'); await b.waitFor('welcome');
+    const c = await mk('Terza', 4), d = await mk('Quarta', 5);
+    h.send({ t: 'setmode', mode: 'request' });
+    await wait(150);
+    join(c, 'attesa-0001'); await h.waitFor('knock', (q) => q.name === 'Terza');
+    h.send({ t: 'setmode', mode: 'password', pw: 'chiave123' });
+    assert.equal((await c.waitFor('error')).code, 'need_password');
+    closeAll(h, a, b, c, d);
+  });
+
+  await test('elenco stanze: chi c’è dentro e come si entra, mai posizione né password', async () => {
+    const h1 = await mk('Alfa', 1), m1 = await mk('Beta', 2), h2 = await mk('Gamma', 3), L = await mk('Spettatore', 5);
+    join(h1, 'lista-0001'); await h1.waitFor('welcome');
+    join(m1, 'lista-0001'); await m1.waitFor('welcome');
+    join(h2, 'lista-0002', { mode: 'password', pw: 'chiusa-chiusa' }); await h2.waitFor('welcome');
+    h1.send({ t: 'state', mic: false, radar: true, ghost: false });
+    h1.send({ t: 'loc', lat: 44.41, lon: 12.2, acc: 5 });
+    L.send({ t: 'lobby', token: L.token });
+    const r = await L.waitFor('rooms', (q) => q.rooms.some((x) => x.id === 'lista-0002'));
+    const r1 = r.rooms.find((x) => x.id === 'lista-0001'), r2 = r.rooms.find((x) => x.id === 'lista-0002');
+    assert.equal(r1.mode, 'open'); assert.equal(r1.count, 2);
+    assert.deepEqual(r1.members.map((x) => x.name).sort(), ['Alfa', 'Beta']);
+    assert.deepEqual(r1.members.find((x) => x.name === 'Alfa').a, AV(1));
+    assert.equal(r2.mode, 'password'); assert.equal(r2.count, 1);
+    const raw = JSON.stringify(r);
+    assert(!raw.includes('chiusa-chiusa') && !raw.includes('44.41') && !raw.includes('"loc"') && !raw.includes('"pw"'), 'dati riservati nell’elenco');
+    // aggiornamenti dal vivo
+    const x = await mk('Delta', 4);
+    join(x, 'lista-0001');
+    const r3 = await L.waitFor('rooms', (q) => (q.rooms.find((y) => y.id === 'lista-0001') || {}).count === 3);
+    assert(r3.rooms.find((y) => y.id === 'lista-0001').members.some((y) => y.name === 'Delta'));
+    h2.ws.close();
+    const r4 = await L.waitFor('rooms', (q) => !q.rooms.some((y) => y.id === 'lista-0002'));
+    assert(r4.rooms.some((y) => y.id === 'lista-0001'));
+    closeAll(h1, m1, x, L);
+  });
+
+  await test('elenco stanze: serve un profilo valido', async () => {
+    const x = client(); await x.open;
+    x.send({ t: 'lobby' });
+    assert.equal((await x.waitFor('error')).code, 'need_profile');
+    fresh(x); x.send({ t: 'lobby', token: 'a.b' });
+    assert.equal((await x.waitFor('error')).code, 'bad_profile');
+    assert(!x.last('rooms'));
+    closeAll(x);
+  });
+
 
   [A, B, C].forEach((c) => { try { c.ws.close(); } catch (e) { /* ignore */ } });
   srv.kill('SIGTERM');
