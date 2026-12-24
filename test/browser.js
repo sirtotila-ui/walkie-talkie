@@ -25,6 +25,15 @@ async function until(fn, ms = 6000, what = 'condizione') {
   throw new Error('timeout: ' + what);
 }
 
+// crea il profilo dalla home: nome, forma e colore dell'avatar (numeri da 1)
+async function makeProfile(P, name, glyph = 1, color = 1) {
+  await P.fill('#name', name);
+  await P.click('#av-glyphs button:nth-child(' + glyph + ')');
+  await P.click('#av-colors button:nth-child(' + color + ')');
+  await P.click('#btn-profile');
+  await until(async () => !(await P.isHidden('#profile-card')), 6000, 'profilo creato');
+}
+
 (async () => {
   const srv = spawn('node', [path.join(__dirname, '..', 'server.js')], { env: { ...process.env, PORT: String(PORT) }, stdio: ['ignore', 'pipe', 'inherit'] });
   await new Promise((res, rej) => { srv.stdout.on('data', (d) => String(d).includes('ascolto') && res()); setTimeout(() => rej(new Error('server non partito')), 5000); });
@@ -77,14 +86,41 @@ async function until(fn, ms = 6000, what = 'condizione') {
   const A = anna.page, B = bruno.page;
   let roomUrl;
 
-  await test('la home si apre e mostra nome stanza suggerito', async () => {
+  await test('la home chiede prima di creare il profilo', async () => {
     await A.goto(BASE);
+    assert(!(await A.isHidden('#profile-new')), 'creazione profilo nascosta');
+    assert(await A.isHidden('#form-home'), 'si può creare una stanza senza profilo');
+    await A.fill('#name', 'Anna');
+    await A.click('#av-glyphs button:nth-child(5)');
+    await A.click('#av-colors button:nth-child(4)');
+    await A.screenshot({ path: path.join(SHOTS, '00-profilo.png') });
+  });
+
+  await test('nomi non validi vengono rifiutati', async () => {
+    await A.fill('#name', 'x');
+    await A.click('#btn-profile');
+    await wait(300);
+    assert(!(await A.isHidden('#profile-new')), 'ha accettato un nome di una lettera');
+    assert(/da 2 a 20/.test(await A.textContent('#toast')));
+  });
+
+  await test('Anna crea il profilo: poi nome e avatar sono bloccati', async () => {
+    await makeProfile(A, 'Anna', 5, 4);
+    assert.equal(await A.textContent('#profile-name'), 'Anna');
+    assert(await A.isHidden('#profile-new'), 'la creazione del profilo è ancora aperta');
+    assert(await A.isHidden('#name'), 'il campo nome è ancora modificabile');
     assert.equal(await A.inputValue('#roomName'), 'Frequenza');
     await A.screenshot({ path: path.join(SHOTS, '01-home.png') });
   });
 
+  await test('il profilo resta dopo il ricaricamento', async () => {
+    await A.reload();
+    await until(async () => !(await A.isHidden('#profile-card')), 4000, 'profilo dopo reload');
+    assert.equal(await A.textContent('#profile-name'), 'Anna');
+    assert(await A.isHidden('#name'));
+  });
+
   await test('Anna crea la stanza ed entra', async () => {
-    await A.fill('#name', 'Anna');
     await A.click('#chips .chip:nth-child(2)'); // Il Covo
     await A.click('button[data-action=create]');
     await until(async () => !(await A.isHidden('#view-room')), 4000, 'vista stanza');
@@ -96,12 +132,22 @@ async function until(fn, ms = 6000, what = 'condizione') {
 
   await test('Bruno entra dal link d’invito', async () => {
     await B.goto(roomUrl);
+    assert(!(await B.isHidden('#profile-new')), 'senza profilo non si deve poter entrare');
+    await makeProfile(B, 'Bruno', 8, 5);
     assert(!(await B.isHidden('#invite-box')), 'box invito nascosto');
-    await B.fill('#name', 'Bruno');
     await B.click('#btn-invite');
     await until(async () => (await B.locator('#members .member').count()) === 2, 4000, 'due membri su B');
     await until(async () => (await A.locator('#members .member').count()) === 2, 4000, 'due membri su A');
     await A.screenshot({ path: path.join(SHOTS, '02-stanza-spenta.png') });
+  });
+
+  await test('gli avatar scelti si vedono agli altri', async () => {
+    const m = await B.evaluate(() => window.__wt.members().find((x) => x.name === 'Anna'));
+    assert.equal(m.g, 4); assert.equal(m.c, 3);
+    const av = B.locator('#members .member:not(.me) .av');
+    assert.equal(await av.locator('svg').count(), 1, 'manca la forma dell’avatar');
+    assert.equal(await av.evaluate((e) => getComputedStyle(e).getPropertyValue('--c').trim()), '#F0ABFC');
+    await B.screenshot({ path: path.join(SHOTS, '02b-avatar.png') });
   });
 
   await test('walkie spento: nessun audio parte', async () => {
@@ -146,17 +192,32 @@ async function until(fn, ms = 6000, what = 'condizione') {
     await until(async () => / · \d+ ms/.test(await B.textContent('#roomSub')), 6000, 'ping visibile');
   });
 
-  await test('buffer di ascolto: dopo una raffica di pacchetti il ritardo rientra', async () => {
+  await test('buffer di ascolto: il ritardo rientra senza mai alzare il tono', async () => {
     const r = await B.evaluate(async () => {
-      const mk = () => { const b = new ArrayBuffer(2 + 640 * 2); new DataView(b).setUint16(0, 999, true); return b; };
-      for (let i = 0; i < 14; i++) window.__wt.playChunk(mk()); // 560 ms di voce tutti insieme
-      const start = window.__wt.ahead(999);
-      for (let i = 0; i < 100; i++) { await new Promise((res) => setTimeout(res, 40)); window.__wt.playChunk(mk()); } // 4 s a ritmo normale
-      return { start, end: window.__wt.ahead(999), state: window.__wt.ctxState() };
+      const rates = [];
+      const orig = AudioBufferSourceNode.prototype.start;
+      AudioBufferSourceNode.prototype.start = function (...a) { rates.push(this.playbackRate.value); return orig.apply(this, a); };
+      const mk = (amp) => {
+        const b = new ArrayBuffer(2 + 640 * 2); const dv = new DataView(b); dv.setUint16(0, 999, true);
+        for (let i = 0; i < 640; i++) dv.setInt16(2 + i * 2, Math.round(amp * Math.sin(i / 6) * 32767), true);
+        return b;
+      };
+      // 1) raffica di pause: vengono saltate, il ritardo non si accumula
+      for (let i = 0; i < 14; i++) window.__wt.playChunk(mk(0));
+      const startQuiet = window.__wt.ahead(999);
+      for (let i = 0; i < 100; i++) { await new Promise((res) => setTimeout(res, 40)); window.__wt.playChunk(mk(0)); }
+      const endQuiet = window.__wt.ahead(999);
+      // 2) raffica di voce: non si accelera, al massimo si riallinea
+      for (let i = 0; i < 20; i++) window.__wt.playChunk(mk(0.3));
+      const startVoice = window.__wt.ahead(999);
+      AudioBufferSourceNode.prototype.start = orig;
+      return { startQuiet, endQuiet, startVoice, rates, state: window.__wt.ctxState() };
     });
     assert.equal(r.state, 'running');
-    assert(r.start > 0.4 && r.start <= 0.9, 'dopo la raffica ' + r.start);
-    assert(r.end < 0.3, 'ritardo finale ' + r.end);
+    assert(r.startQuiet <= 0.3, 'pause non saltate ' + r.startQuiet);
+    assert(r.endQuiet < 0.3, 'ritardo finale ' + r.endQuiet);
+    assert(r.startVoice > 0.4 && r.startVoice <= 0.65, 'dopo la raffica di voce ' + r.startVoice);
+    assert(r.rates.length > 20 && r.rates.every((x) => x === 1), 'velocità di ascolto alterata: ' + [...new Set(r.rates)]);
   });
 
   await test('radar: i due si vedono con la distanza giusta (~1,3 km)', async () => {
@@ -246,12 +307,54 @@ async function until(fn, ms = 6000, what = 'condizione') {
     const P = await ctx.newPage();
     P.on('websocket', (w) => wsUrls.push(w.url()));
     await P.goto(roomUrl);
-    await P.fill('#name', 'Carla');
+    await makeProfile(P, 'Carla');
     await P.click('#btn-invite');
     await until(async () => (await P.locator('#members .member').count()) >= 2, 5000, 'Carla entra');
     assert(wsUrls.some((u) => u === 'ws://localhost:' + PORT + '/ws'), wsUrls.join(','));
     assert(P.url().startsWith('http://localhost:' + SITE_PORT + APP_PATH), P.url());
     await ctx.close();
+  });
+
+  await test('profilo modificato a mano: il nome salvato non conta, conta quello firmato', async () => {
+    const stored = JSON.parse(await A.evaluate(() => localStorage.getItem('wt_profile')));
+    stored.name = 'Hacker'; stored.g = 11; stored.c = 7;
+    const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+    await ctx.addInitScript((v) => { try { localStorage.setItem('wt_ok', '1'); localStorage.setItem('wt_profile', v); } catch (e) { /* ignora */ } }, JSON.stringify(stored));
+    const P = await ctx.newPage();
+    await P.goto(BASE);
+    assert.equal(await P.textContent('#profile-name'), 'Anna', 'si vede il nome salvato a mano');
+    await ctx.close();
+  });
+
+  await test('token manomesso: il server lo rifiuta e chiede di crearne uno nuovo', async () => {
+    const stored = JSON.parse(await A.evaluate(() => localStorage.getItem('wt_profile')));
+    const [body, sig] = stored.token.split('.');
+    const t = JSON.parse(Buffer.from(body, 'base64url').toString()); t.n = 'Hacker';
+    stored.token = Buffer.from(JSON.stringify(t)).toString('base64url') + '.' + sig;
+    const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+    await ctx.addInitScript((v) => { try { localStorage.setItem('wt_ok', '1'); localStorage.setItem('wt_profile', v); } catch (e) { /* ignora */ } }, JSON.stringify(stored));
+    const P = await ctx.newPage();
+    await P.goto(BASE);
+    assert.equal(await P.textContent('#profile-name'), 'Hacker', 'il token falso mostra un altro nome');
+    await P.fill('#roomName', 'Prova');
+    await P.click('button[data-action=create]');
+    await until(async () => !(await P.isHidden('#profile-new')), 6000, 'profilo rifiutato dal server');
+    assert(/non è più valido/.test(await P.textContent('#toast')), await P.textContent('#toast'));
+    assert.equal(await P.evaluate(() => localStorage.getItem('wt_profile')), '');
+    await ctx.close();
+  });
+
+  await test('si può eliminare il profilo da questo telefono (con conferma)', async () => {
+    await A.click('#sheet-open');
+    assert(!(await A.isHidden('#profile-del')));
+    A.once('dialog', (d) => d.dismiss());
+    await A.click('#profile-del');
+    assert(!(await A.isHidden('#profile-card')), 'ha eliminato il profilo senza conferma');
+    A.once('dialog', (d) => d.accept());
+    await A.click('#profile-del');
+    await until(async () => !(await A.isHidden('#profile-new')), 3000, 'creazione profilo di nuovo aperta');
+    assert(await A.isHidden('#sheet'));
+    assert.equal(await A.evaluate(() => localStorage.getItem('wt_profile')), '');
   });
 
   await test('nessun errore JavaScript nelle pagine', async () => {

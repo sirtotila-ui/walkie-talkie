@@ -40,11 +40,28 @@
       <p class="muted">La stanza sempre accesa con i tuoi amici. Premi per parlare, spegni per restare.</p>
     </div>
 
-    <form id="form-home" class="stack" autocomplete="off">
+    <!-- PROFILO: si crea una volta sola, poi nome e avatar restano bloccati -->
+    <section id="profile-new" class="card stack" hidden>
+      <span class="label">Crea il tuo profilo</span>
+      <p class="muted small">Nome e avatar si scelgono una volta sola. Poi restano bloccati, così gli amici ti riconoscono sempre.</p>
       <label class="field">
         <span class="label">Il tuo nome</span>
-        <input id="name" type="text" maxlength="24" placeholder="Come ti chiamano gli amici?" required>
+        <input id="name" type="text" maxlength="20" placeholder="Come ti chiamano gli amici?" autocomplete="off" autocapitalize="words" spellcheck="false">
       </label>
+      <div class="av-pick">
+        <div id="av-preview" class="av lg"></div>
+        <div class="av-pick-t"><span class="label">Avatar</span><small class="muted">Scegli la forma e il colore</small></div>
+      </div>
+      <div id="av-glyphs" class="av-grid" role="radiogroup" aria-label="Forma dell’avatar"></div>
+      <div id="av-colors" class="av-colors" role="radiogroup" aria-label="Colore dell’avatar"></div>
+      <button id="btn-profile" class="btn primary" type="button">Crea il profilo</button>
+    </section>
+
+    <form id="form-home" class="stack" autocomplete="off">
+      <div id="profile-card" class="card profile" hidden>
+        <div id="profile-av" class="av"></div>
+        <div class="profile-t"><strong id="profile-name"></strong><small>Profilo bloccato: nome e avatar non si cambiano</small></div>
+      </div>
 
       <div id="invite-box" class="card" hidden>
         <span class="label">Invito ricevuto</span>
@@ -72,7 +89,7 @@
 
       <button id="btn-last" class="btn ghost" type="button" hidden></button>
     </form>
-    <p class="fine">Le stanze vivono solo mentre qualcuno è dentro. Voce e posizione non vengono salvate.</p>
+    <p class="fine">Le stanze vivono solo mentre qualcuno è dentro. Voce e posizione non vengono salvate. Nome e avatar restano sul tuo telefono.</p>
     <p class="credit">Un’app di <a href="https://eight-system.vercel.app/bright" target="_blank" rel="noopener">Bright Creations</a>. Creata da Manuel Esposito.<br><button id="sheet-open" class="linkbtn" type="button">Privacy e avvisi</button></p>
   </section>
 
@@ -127,11 +144,13 @@
     <ul class="sheet-list">
       <li><strong>Voce.</strong> Il microfono parte solo quando accendi il walkie. La voce passa dal server e non viene registrata.</li>
       <li><strong>Posizione.</strong> Si usa solo se accendi il radar. Con la modalità fantasma gli altri non vedono dove sei. Il server non la salva.</li>
+      <li><strong>Profilo.</strong> Nome e avatar si scelgono una volta sola: li firma il server e restano sul tuo telefono, il server non li salva. Gli altri della stanza li vedono.</li>
       <li><strong>Stanze.</strong> Chi ha il codice o il link entra. Mandalo solo agli amici.</li>
       <li><strong>Limiti.</strong> È una beta: può ritardare o fermarsi. Non è uno strumento di emergenza: per le emergenze chiama il 112. La beta è pensata per persone maggiorenni.</li>
     </ul>
     <p class="fine">Titolare: Manuel Esposito. Per domande o per far togliere dei dati: <a href="https://eight-system.vercel.app/contatti" target="_blank" rel="noopener">contatti</a>.</p>
     <button id="sheet-ok" class="btn primary" type="button">Ho capito</button>
+    <button id="profile-del" class="linkbtn" type="button" hidden>Elimina il profilo da questo telefono</button>
   </div>
 </div>
 <div id="toast" role="status" aria-live="polite"></div>

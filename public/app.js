@@ -7,7 +7,24 @@
 (function () {
   const $ = (id) => document.getElementById(id);
   const SUGGESTIONS = ['Frequenza', 'Il Covo', 'Banda', 'Canale Zero', 'Base'];
+  // avatar: 12 forme x 8 colori. Il profilo salva solo i due numeri, e li firma il server.
   const COLORS = ['#A78BFA', '#C4B5FD', '#E9D5FF', '#F0ABFC', '#93C5FD', '#86EFAC', '#FDE68A', '#FDA4AF'];
+  const GLYPHS = [
+    ['Orbita', '<circle cx="12" cy="12" r="2.2" fill="currentColor"/><ellipse cx="12" cy="12" rx="8" ry="3.4" transform="rotate(-30 12 12)"/>'],
+    ['Onda', '<path d="M3 12c2-6 4-6 6 0s4 6 6 0 4-6 6 0"/>'],
+    ['Lampo', '<path d="M13 3L6 13h5l-1 8 7-10h-5z"/>'],
+    ['Luna', '<path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z"/>'],
+    ['Stella', '<path d="M12 3l2.6 5.6 6.1.7-4.5 4.2 1.2 6L12 16.5l-5.4 3 1.2-6-4.5-4.2 6.1-.7z"/>'],
+    ['Fiamma', '<path d="M12 3c1 3 5 5 5 10a5 5 0 0 1-10 0c0-2 1-3 2-4 0 2 1 3 2 3 0-3-1-5 1-9z"/>'],
+    ['Goccia', '<path d="M12 3c3.5 4.5 6 7.5 6 11a6 6 0 0 1-12 0c0-3.5 2.5-6.5 6-11z"/>'],
+    ['Foglia', '<path d="M5 19c0-9 5-14 14-14 0 9-5 14-14 14zM5 19l8-8"/>'],
+    ['Diamante', '<path d="M12 3l8 9-8 9-8-9z"/>'],
+    ['Anello', '<circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="2" fill="currentColor"/>'],
+    ['Vetta', '<path d="M3 19l6-11 4 6 2-3 6 8z"/>'],
+    ['Scintilla', '<path d="M12 3v5M12 16v5M3 12h5M16 12h5M6 6l3 3M15 15l3 3M18 6l-3 3M9 15l-3 3"/>'],
+  ];
+  const COLOR_NAMES = ['Viola', 'Lavanda', 'Lilla', 'Rosa', 'Azzurro', 'Menta', 'Sabbia', 'Corallo'];
+  const NAME_RE = /^[\p{L}\p{N}][\p{L}\p{N} ._-]{1,19}$/u;
   // raggi del radar: divisi in tre danno anelli "tondi" (50 m, 100 m, 200 m, 500 m, 1 km, 2 km, 5 km...)
   const RANGES = [150, 300, 600, 1500, 3000, 6000, 15000, 30000, 60000, 150000, 300000, 600000, 1500000, 3000000, 6000000, 15000000, 30000000];
   const OUT_RATE = 16000;
@@ -64,9 +81,29 @@
   }
 
   // ---------- stato ----------
-  let name = store('wt_name') || '';
-  let color = store('wt_color') || COLORS[Math.floor(Math.random() * COLORS.length)];
-  store('wt_color', color);
+  // il profilo (nome + avatar) lo crea e lo firma il server una volta sola; qui si conserva e si presenta a ogni ingresso
+  function loadProfile() {
+    try {
+      const p = JSON.parse(store('wt_profile') || 'null');
+      if (!p || typeof p.token !== 'string') return null;
+      // nome e avatar si leggono dal token firmato, non dai campi salvati: modificarli a mano non cambia niente
+      const b = p.token.split('.')[0].replace(/-/g, '+').replace(/_/g, '/');
+      const t = JSON.parse(decodeURIComponent(escape(atob(b + '==='.slice((b.length + 3) % 4)))));
+      if (t && typeof t.n === 'string' && Number.isInteger(t.g) && Number.isInteger(t.c) &&
+        t.g >= 0 && t.g < GLYPHS.length && t.c >= 0 && t.c < COLORS.length) return { token: p.token, name: t.n, g: t.g, c: t.c };
+    } catch (e) { /* profilo rovinato: se ne crea uno nuovo */ }
+    return null;
+  }
+  let profile = loadProfile();
+  function avatarEl(g, c, cls) {
+    const gi = Number.isInteger(g) && g >= 0 && g < GLYPHS.length ? g : 0;
+    const ci = Number.isInteger(c) && c >= 0 && c < COLORS.length ? c : 0;
+    const el = document.createElement('div');
+    el.className = 'av' + (cls ? ' ' + cls : '');
+    el.style.setProperty('--c', COLORS[ci]);
+    el.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true">' + GLYPHS[gi][1] + '</svg>';
+    return el;
+  }
   let roomId = '';
   let ws = null, connected = false, leaving = false, backoff = 1000, myId = 0, inRoom = false;
   let rtt = 0, downSince = 0; // ping (ms) e da quando non siamo collegati
@@ -92,7 +129,94 @@
     const v = $('roomName').value.trim();
     chips.querySelectorAll('.chip').forEach((c) => c.setAttribute('aria-pressed', c.textContent === v ? 'true' : 'false'));
   });
-  $('name').value = name;
+  $('name').value = store('wt_name') || ''; // vecchio nome libero: solo come suggerimento per il profilo
+
+  // ---------- PROFILO ----------
+  const pick = { g: Math.floor(Math.random() * GLYPHS.length), c: Math.floor(Math.random() * COLORS.length) };
+  function renderPick() {
+    const pv = $('av-preview');
+    pv.replaceWith(Object.assign(avatarEl(pick.g, pick.c, 'lg'), { id: 'av-preview' }));
+    $('av-glyphs').querySelectorAll('button').forEach((b, i) => {
+      b.setAttribute('aria-checked', String(i === pick.g));
+      b.replaceChildren(avatarEl(i, pick.c));
+    });
+    $('av-colors').querySelectorAll('button').forEach((b, i) => b.setAttribute('aria-checked', String(i === pick.c)));
+  }
+  GLYPHS.forEach((gl, i) => {
+    const b = document.createElement('button');
+    b.type = 'button'; b.setAttribute('role', 'radio'); b.setAttribute('aria-label', gl[0]);
+    b.addEventListener('click', () => { pick.g = i; renderPick(); });
+    $('av-glyphs').appendChild(b);
+  });
+  COLORS.forEach((hex, i) => {
+    const b = document.createElement('button');
+    b.type = 'button'; b.setAttribute('role', 'radio'); b.setAttribute('aria-label', COLOR_NAMES[i]);
+    b.style.setProperty('--c', hex);
+    b.addEventListener('click', () => { pick.c = i; renderPick(); });
+    $('av-colors').appendChild(b);
+  });
+  renderPick();
+
+  function renderProfile() {
+    const has = !!profile;
+    $('profile-new').hidden = has;
+    $('form-home').hidden = !has;
+    $('profile-card').hidden = !has;
+    $('profile-del').hidden = !has;
+    if (has) {
+      $('profile-av').replaceWith(Object.assign(avatarEl(profile.g, profile.c), { id: 'profile-av' }));
+      $('profile-name').textContent = profile.name;
+    }
+  }
+
+  // il profilo lo firma il server: si apre un collegamento al volo, si chiede, si chiude
+  function registerProfile(n, g, c) {
+    return new Promise((resolve, reject) => {
+      let done = false, sock = null, tm = 0;
+      const fin = (err, val) => {
+        if (done) return; done = true; clearTimeout(tm);
+        try { if (sock) sock.close(); } catch (e) { /* ignore */ }
+        if (err) reject(err); else resolve(val);
+      };
+      tm = setTimeout(() => fin(new Error('timeout')), 75000); // il server gratuito può metterci un minuto a svegliarsi
+      try { sock = new WebSocket(wsUrl()); } catch (e) { return fin(e); }
+      sock.onopen = () => sock.send(JSON.stringify({ t: 'register', name: n, g, c }));
+      sock.onmessage = (ev) => {
+        if (typeof ev.data !== 'string') return;
+        let m; try { m = JSON.parse(ev.data); } catch (e) { return; }
+        if (m.t === 'profile') fin(null, m); else if (m.t === 'error') fin(new Error(m.code));
+      };
+      sock.onclose = () => fin(new Error('closed'));
+    });
+  }
+  let creating = false;
+  async function createProfile() {
+    if (creating) return;
+    const n = $('name').value.replace(/\s+/g, ' ').trim();
+    if (!NAME_RE.test(n)) { $('name').focus(); return toast('Il nome deve avere da 2 a 20 caratteri: lettere, numeri, spazio . _ -'); }
+    creating = true;
+    const btn = $('btn-profile');
+    btn.disabled = true; btn.textContent = 'Creo il profilo…';
+    const slow = setTimeout(() => toast('Il server si sta svegliando: attendi qualche secondo.'), 4000);
+    try {
+      const r = await registerProfile(n, pick.g, pick.c);
+      if (typeof r.token !== 'string') throw new Error('closed');
+      profile = { token: r.token, name: String(r.name), g: r.g, c: r.c };
+      store('wt_profile', JSON.stringify(profile));
+      if (!loadProfile()) { profile = null; return toast('Il browser non riesce a salvare il profilo: esci dalla navigazione privata e riprova.'); }
+      renderProfile();
+      toast('Profilo creato: sei «' + profile.name + '».');
+    } catch (e) {
+      const code = e && e.message;
+      toast(code === 'bad_name' ? 'Nome non valido: da 2 a 20 caratteri, lettere e numeri.'
+        : code === 'busy' ? 'Troppi profili creati da qui: riprova tra un po’.'
+          : 'Non riesco a collegarmi al server: riprova tra qualche secondo.');
+    } finally {
+      clearTimeout(slow); creating = false; btn.disabled = false; btn.textContent = 'Crea il profilo';
+    }
+  }
+  $('btn-profile').addEventListener('click', createProfile);
+  $('name').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); createProfile(); } });
 
   const hashInvite = /[#?&]r=/i.test(location.hash) ? parseInvite(location.hash) : '';
   if (hashInvite) {
@@ -110,6 +234,7 @@
   }
   lastBtn.addEventListener('click', () => start(lastRoom));
   if (!hashInvite) showLast(store('wt_last'));
+  renderProfile();
 
   form.addEventListener('submit', (e) => {
     e.preventDefault();
@@ -175,22 +300,24 @@ registerProcessor('pcm-capture',PCMCapture);`;
     const id = dv.getUint16(0, true);
     const n = (buf.byteLength - 2) >> 1;
     const f = new Float32Array(n);
-    for (let i = 0; i < n; i++) f[i] = dv.getInt16(2 + i * 2, true) / 32768;
+    let sum = 0;
+    for (let i = 0; i < n; i++) { const v = dv.getInt16(2 + i * 2, true) / 32768; f[i] = v; sum += v * v; }
+    const quiet = Math.sqrt(sum / n) < 0.012;
+    const now = ctx.currentTime;
+    let t = playhead.get(id) || 0;
+    if (t < now + 0.02) t = now + 0.12; // sotto-riempimento: riparte con 120 ms di margine
+    const ahead = t - now;
+    // se la rete manda i pacchetti a raffica il ritardo si accumula. Lo recupero saltando le pause tra le parole,
+    // mai accelerando l'audio: accelerare alza il tono e la voce diventa quella di un cartone animato
+    if (ahead > 0.25 && quiet) return;
+    if (ahead > 0.6) return; // ritardo troppo grande: riallineo scartando il pacchetto
     const ab = ctx.createBuffer(1, n, OUT_RATE);
     ab.copyToChannel(f, 0);
     const s = ctx.createBufferSource();
     s.buffer = ab;
     s.connect(master);
-    const now = ctx.currentTime;
-    let t = playhead.get(id) || 0;
-    if (t < now + 0.02) t = now + 0.12; // sotto-riempimento: riparte con 120 ms di margine
-    const ahead = t - now;
-    if (ahead > 0.9) return; // sicurezza: ritardo enorme, scarta il pacchetto
-    // se la rete manda i pacchetti a raffica il ritardo si accumula: accelero un filo per riprenderlo, senza tagliare parole
-    const rate = ahead > 0.22 ? 1.15 : 1;
-    s.playbackRate.value = rate;
     s.start(t);
-    playhead.set(id, t + ab.duration / rate);
+    playhead.set(id, t + ab.duration);
     const ts = performance.now();
     talkStamp.set(id, ts);
     lastRemoteAudio = ts;
@@ -282,7 +409,7 @@ registerProcessor('pcm-capture',PCMCapture);`;
     ws = sock;
     sock.onopen = () => {
       backoff = 1000;
-      sock.send(JSON.stringify({ t: 'join', room: roomId, name, color }));
+      sock.send(JSON.stringify({ t: 'join', room: roomId, token: profile && profile.token }));
     };
     sock.onmessage = (ev) => {
       if (typeof ev.data === 'string') {
@@ -317,9 +444,13 @@ registerProcessor('pcm-capture',PCMCapture);`;
         updateSub();
       }
     } else if (m.t === 'error') {
-      const msg = { full: 'La stanza è piena (massimo 12 persone).', bad_room: 'Codice stanza non valido.', busy: 'Il servizio è pieno, riprova tra poco.' }[m.code] || 'Errore di connessione.';
+      const msg = {
+        full: 'La stanza è piena (massimo 12 persone).', bad_room: 'Codice stanza non valido.', busy: 'Il servizio è pieno, riprova tra poco.',
+        bad_profile: 'Il tuo profilo non è più valido: creane uno nuovo.', need_profile: 'Crea prima il tuo profilo.',
+      }[m.code] || 'Errore di connessione.';
       toast(msg);
       leaveRoom();
+      if (m.code === 'bad_profile' || m.code === 'need_profile') { profile = null; store('wt_profile', ''); renderProfile(); }
     }
   }
 
@@ -330,10 +461,9 @@ registerProcessor('pcm-capture',PCMCapture);`;
 
   // ---------- STANZA ----------
   async function start(id) {
-    const n = $('name').value.trim();
-    if (!n) { $('name').focus(); return toast('Scrivi il tuo nome per entrare.'); }
+    if (!profile) return toast('Crea prima il tuo profilo.');
     if (!validRoom(id)) return toast('Codice stanza non valido.');
-    name = n; store('wt_name', name); store('wt_last', id);
+    store('wt_last', id);
     roomId = id; leaving = false; inRoom = true; members.clear(); myId = 0; connected = false; rtt = 0; downSince = Date.now();
     ensureCtx(); // va creato dentro il tocco dell'utente, altrimenti l'audio resta bloccato
     $('view-home').hidden = true;
@@ -419,10 +549,7 @@ registerProcessor('pcm-capture',PCMCapture);`;
       const li = document.createElement('li');
       li.className = 'member' + (m.id === myId ? ' me' : '') + (m.mic ? '' : ' muted-mic');
       li.dataset.id = m.id;
-      const av = document.createElement('div');
-      av.className = 'av';
-      av.style.setProperty('--c', m.color);
-      av.textContent = (m.name || '?').trim().charAt(0).toUpperCase();
+      const av = avatarEl(m.g, m.c);
       const nm = document.createElement('span');
       nm.className = 'mname';
       nm.textContent = m.id === myId ? 'Tu' : m.name;
@@ -548,12 +675,9 @@ registerProcessor('pcm-capture',PCMCapture);`;
       const li = document.createElement('li');
       const who = document.createElement('span');
       who.className = 'who';
-      const dot = document.createElement('span');
-      dot.className = 'dot';
-      dot.style.setProperty('--c', m.color);
       const nm = document.createElement('span');
       nm.textContent = m.name;
-      who.append(dot, nm);
+      who.append(avatarEl(m.g, m.c, 'sm'), nm);
       const dd = document.createElement('span');
       dd.className = 'd';
       dd.textContent = d !== null ? fmtDist(d) : (radarOn ? 'posizione non condivisa' : '—');
@@ -609,7 +733,7 @@ registerProcessor('pcm-capture',PCMCapture);`;
     pts.forEach(({ m, d, b }) => {
       const r = (d / range) * R;
       const x = cx + r * Math.sin(b), y = cy - r * Math.cos(b);
-      g.beginPath(); g.arc(x, y, 7, 0, Math.PI * 2); g.fillStyle = m.color; g.fill();
+      g.beginPath(); g.arc(x, y, 7, 0, Math.PI * 2); g.fillStyle = COLORS[m.c] || COLORS[0]; g.fill();
       const label = m.name;
       const tw = g.measureText(label).width + 12;
       let lx = x + 11; if (lx + tw > w - 2) lx = x - 11 - tw;
@@ -625,6 +749,12 @@ registerProcessor('pcm-capture',PCMCapture);`;
   function openSheet() { sheet.hidden = false; $('sheet-ok').focus(); }
   function closeSheet() { sheet.hidden = true; store('wt_ok', '1'); if (/#privacy/i.test(location.hash)) history.replaceState(null, '', location.pathname + location.search); }
   $('sheet-ok').addEventListener('click', closeSheet);
+  $('profile-del').addEventListener('click', () => {
+    if (!window.confirm('Eliminare il profilo da questo telefono? Per rientrare dovrai crearne uno nuovo.')) return;
+    if (inRoom) leaveRoom();
+    profile = null; store('wt_profile', ''); store('wt_name', '');
+    closeSheet(); renderProfile(); $('name').value = ''; $('name').focus();
+  });
   $('sheet-open').addEventListener('click', openSheet);
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !sheet.hidden && store('wt_ok') === '1') closeSheet(); });
   if (store('wt_ok') !== '1' || /#privacy/i.test(location.hash)) openSheet();

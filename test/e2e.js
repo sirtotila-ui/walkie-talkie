@@ -29,6 +29,15 @@ function client() {
   return c;
 }
 
+// il profilo lo crea il server (register): serve a entrare nelle stanze
+async function reg(c, name, g = 0, col = 0) {
+  c.send({ t: 'register', name, g, c: col });
+  const p = await c.waitFor('profile', (x) => x.name === name);
+  c.token = p.token;
+  return p;
+}
+const join = (c, room) => c.send({ t: 'join', room, token: c.token });
+
 async function test(name, fn) {
   try { await fn(); console.log('  ok   ' + name); }
   catch (e) { failed++; console.log('  FAIL ' + name + '\n       ' + (e && e.message)); }
@@ -67,12 +76,14 @@ async function test(name, fn) {
   await Promise.all([A.open, B.open, C.open]);
 
   await test('join: welcome + members', async () => {
-    A.send({ t: 'join', room: 'frequenza-1234', name: 'Anna', color: '#A78BFA' });
+    await reg(A, 'Anna', 4, 1);
+    join(A, 'frequenza-1234');
     const w = await A.waitFor('welcome');
     assert(w.id > 0);
     assert.equal(w.members.length, 1);
     assert.equal(w.members[0].name, 'Anna');
-    B.send({ t: 'join', room: 'frequenza-1234', name: 'Bruno', color: '#93C5FD' });
+    await reg(B, 'Bruno', 7, 4);
+    join(B, 'frequenza-1234');
     const wb = await B.waitFor('welcome');
     assert.equal(wb.members.length, 2);
     const upd = await A.waitFor('members', (m) => m.members.length === 2);
@@ -80,7 +91,8 @@ async function test(name, fn) {
   });
 
   await test('room non valida => errore bad_room', async () => {
-    C.send({ t: 'join', room: '../x', name: 'Zed' });
+    await reg(C, 'Zed');
+    join(C, '../x');
     const e = await C.waitFor('error');
     assert.equal(e.code, 'bad_room');
   });
@@ -155,7 +167,8 @@ async function test(name, fn) {
   });
 
   await test('stanze isolate: audio non passa tra stanze diverse', async () => {
-    C.send({ t: 'join', room: 'altra-9999', name: 'Carla' });
+    await reg(C, 'Carla');
+    join(C, 'altra-9999');
     await C.waitFor('welcome');
     const before = C.bin.length;
     A.ws.send(Buffer.alloc(640));
@@ -171,25 +184,109 @@ async function test(name, fn) {
 
   await test('stanza piena a 12 persone', async () => {
     const crowd = [];
+    const maker = client(); await maker.open;
+    const tok = (await reg(maker, 'Folla')).token;
     for (let i = 0; i < 12; i++) {
       const c = client(); await c.open;
-      c.send({ t: 'join', room: 'folla-0001', name: 'U' + i });
+      c.token = tok;
+      join(c, 'folla-0001');
       await c.waitFor('welcome');
       crowd.push(c);
     }
     const x = client(); await x.open;
-    x.send({ t: 'join', room: 'folla-0001', name: 'Tredicesimo' });
+    x.token = tok;
+    join(x, 'folla-0001');
     const e = await x.waitFor('error');
     assert.equal(e.code, 'full');
-    [x, ...crowd].forEach((c) => c.ws.close());
+    [x, maker, ...crowd].forEach((c) => c.ws.close());
   });
 
-  await test('nome ripulito', async () => {
+  await test('profilo: il server restituisce nome, avatar e un token firmato', async () => {
     const x = client(); await x.open;
-    x.send({ t: 'join', room: 'nomi-0001', name: '<b>Ciao</b>\u0001' + 'x'.repeat(50) });
+    const p = await reg(x, 'Giulia', 3, 6);
+    assert.equal(p.g, 3); assert.equal(p.c, 6);
+    assert(/^[\w-]+\.[\w-]+$/.test(p.token), 'token strano');
+    join(x, 'profili-0001');
     const w = await x.waitFor('welcome');
-    assert(!/[<>\u0001]/.test(w.members[0].name));
-    assert(w.members[0].name.length <= 24);
+    assert.equal(w.members[0].name, 'Giulia');
+    assert.equal(w.members[0].g, 3); assert.equal(w.members[0].c, 6);
+    assert(!('color' in w.members[0]), 'il colore libero non esiste più');
+    x.ws.close();
+  });
+
+  await test('senza profilo non si entra', async () => {
+    const x = client(); await x.open;
+    x.send({ t: 'join', room: 'profili-0002', name: 'Intruso' });
+    assert.equal((await x.waitFor('error')).code, 'need_profile');
+    x.ws.close();
+  });
+
+  await test('nome e avatar non si possono manomettere', async () => {
+    const x = client(); await x.open;
+    const { token } = await reg(x, 'Onesto', 1, 1);
+    const [body, sig] = token.split('.');
+    const fake = JSON.parse(Buffer.from(body, 'base64url').toString());
+    const tries = [
+      Buffer.from(JSON.stringify({ ...fake, n: 'Hacker' })).toString('base64url') + '.' + sig, // nome cambiato, firma vecchia
+      Buffer.from(JSON.stringify({ ...fake, g: 5 })).toString('base64url') + '.' + sig, // avatar cambiato
+      body + '.' + 'A'.repeat(sig.length), // firma inventata
+      body, 'x.y.z', '', 12345,
+    ];
+    for (const t of tries) {
+      const y = client(); await y.open;
+      y.send({ t: 'join', room: 'profili-0003', token: t });
+      const e = await y.waitFor('error');
+      assert(['bad_profile', 'need_profile'].includes(e.code), 'accettato un profilo falso: ' + String(t).slice(0, 30));
+      y.ws.close();
+    }
+    x.ws.close();
+  });
+
+  await test('il nome non cambia nemmeno con messaggi inventati', async () => {
+    const x = client(); await x.open;
+    await reg(x, 'Stabile', 2, 2);
+    join(x, 'profili-0004');
+    await x.waitFor('welcome');
+    x.send({ t: 'state', mic: false, radar: false, ghost: false, name: 'Cambiato', g: 9, c: 7 });
+    x.send({ t: 'rename', name: 'Cambiato' });
+    await wait(200);
+    const m = x.last('members') ? x.last('members').members : x.last('welcome').members;
+    assert.equal(m[0].name, 'Stabile'); assert.equal(m[0].g, 2); assert.equal(m[0].c, 2);
+    x.ws.close();
+  });
+
+  await test('nomi non validi rifiutati alla creazione del profilo', async () => {
+    const x = client(); await x.open;
+    const bad = [['<b>Ciao</b>', 0, 0, 'bad_name'], ['x', 0, 0, 'bad_name'], ['Tu', 0, 0, 'bad_name'], ['  ', 0, 0, 'bad_name'], ['A'.repeat(21), 0, 0, 'bad_name'], ['Bello', 12, 0, 'bad_avatar']];
+    for (const [name, g, c, code] of bad.slice(0, 3)) {
+      x.send({ t: 'register', name, g, c });
+      assert.equal((await x.waitFor('error', (e) => e.code === code, 1500)).code, code, name);
+      x.json.length = 0;
+    }
+    x.ws.close();
+    const y = client(); await y.open;
+    for (const [name, g, c, code] of bad.slice(3)) {
+      y.send({ t: 'register', name, g, c });
+      assert.equal((await y.waitFor('error', (e) => e.code === code, 1500)).code, code, name);
+      y.json.length = 0;
+    }
+    y.ws.close();
+  });
+
+  await test('due persone con lo stesso nome nella stessa stanza si distinguono', async () => {
+    const x = client(), y = client(); await Promise.all([x.open, y.open]);
+    await reg(x, 'Luca', 0, 0); await reg(y, 'luca', 1, 1);
+    join(x, 'doppi-0001'); await x.waitFor('welcome');
+    join(y, 'doppi-0001'); await y.waitFor('welcome');
+    const m = await x.waitFor('members', (q) => q.members.length === 2);
+    assert.deepEqual(m.members.map((q) => q.name), ['Luca', 'luca #2']);
+    x.ws.close(); y.ws.close();
+  });
+
+  await test('nome con accenti e spazi accettato', async () => {
+    const x = client(); await x.open;
+    const p = await reg(x, 'Niccolò Ré');
+    assert.equal(p.name, 'Niccolò Ré');
     x.ws.close();
   });
 

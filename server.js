@@ -8,6 +8,7 @@
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
+const crypto = require('crypto');
 const { WebSocketServer } = require('ws');
 
 const PORT = Number(process.env.PORT) || 3000;
@@ -17,6 +18,17 @@ const MAX_ROOMS = 2000;
 const MAX_AUDIO_CHUNK = 16 * 1024; // byte per pacchetto audio
 const MAX_AUDIO_RATE = 96 * 1024; // byte al secondo per utente
 const MAX_BUFFERED = 512 * 1024; // oltre questo si scartano pacchetti audio per client lenti
+const AVATAR_GLYPHS = 12; // forme dell'avatar (le disegna l'app)
+const AVATAR_COLORS = 8; // colori dell'avatar (li disegna l'app)
+const MAX_SIGNUPS_PER_IP = 20; // profili creati da uno stesso indirizzo in un'ora
+
+// Il profilo (nome + avatar) lo crea il server e lo firma: l'app lo conserva sul telefono e lo presenta a ogni ingresso.
+// Chi manomette l'app non può cambiare nome o avatar, perché la firma non tornerebbe. Il server non salva nulla.
+let SECRET = process.env.PROFILE_SECRET || '';
+if (!SECRET) {
+  SECRET = crypto.randomBytes(32).toString('hex');
+  console.warn('PROFILE_SECRET non impostata: uso una chiave casuale, i profili si invalidano a ogni riavvio.');
+}
 
 const MIME = {
   '.html': 'text/html; charset=utf-8',
@@ -82,11 +94,12 @@ function send(c, data, opts) {
   if (c.ws.readyState === 1) c.ws.send(data, opts);
 }
 
-function publicMember(c) {
+function publicMember(c, name) {
   return {
     id: c.id,
-    name: c.name,
-    color: c.color,
+    name: name || c.name,
+    g: c.g,
+    c: c.c,
     mic: c.mic,
     // la modalità fantasma non si deve vedere: per gli altri è uguale a "radar spento"
     radar: c.radar && !c.ghost,
@@ -94,10 +107,21 @@ function publicMember(c) {
   };
 }
 
+// due persone con lo stesso nome nella stessa stanza: chi è arrivato dopo vede "Nome #2", così nessuno si confonde
+function membersOf(room) {
+  const seen = new Map();
+  return [...room.values()].map((c) => {
+    const k = normName(c.name);
+    const n = (seen.get(k) || 0) + 1;
+    seen.set(k, n);
+    return publicMember(c, n > 1 ? c.name + ' #' + n : c.name);
+  });
+}
+
 function broadcastMembers(roomId) {
   const room = rooms.get(roomId);
   if (!room) return;
-  const msg = JSON.stringify({ t: 'members', members: [...room.values()].map(publicMember) });
+  const msg = JSON.stringify({ t: 'members', members: membersOf(room) });
   for (const c of room.values()) send(c, msg);
 }
 
@@ -113,18 +137,64 @@ function leave(c) {
   else broadcastMembers(roomId);
 }
 
-function cleanName(v) {
-  return String(v || '').replace(/[\u0000-\u001f<>]/g, '').trim().slice(0, 24) || 'Ospite';
+const NAME_RE = /^[\p{L}\p{N}][\p{L}\p{N} ._-]{1,19}$/u;
+const RESERVED = new Set(['tu', 'ospite', 'admin', 'walkie', 'walkie talkie', 'bright creations', 'server']);
+
+function normName(v) {
+  return String(v || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/\s+/g, ' ').trim();
 }
+
+// nome valido: 2-20 caratteri tra lettere, numeri, spazio . _ -
+function validName(v) {
+  const n = String(v || '').normalize('NFC').replace(/\s+/g, ' ').trim();
+  if (!NAME_RE.test(n) || RESERVED.has(normName(n))) return '';
+  return n;
+}
+
+function b64(buf) { return Buffer.from(buf).toString('base64url'); }
+function sign(body) { return crypto.createHmac('sha256', SECRET).update(body).digest('base64url'); }
+
+function makeToken(name, g, c) {
+  const body = b64(JSON.stringify({ i: crypto.randomBytes(8).toString('hex'), n: name, g, c }));
+  return body + '.' + sign(body);
+}
+
+function readToken(tok) {
+  if (typeof tok !== 'string' || tok.length > 400) return null;
+  const [body, sig, extra] = tok.split('.');
+  if (!body || !sig || extra !== undefined) return null;
+  const want = Buffer.from(sign(body));
+  const got = Buffer.from(sig);
+  if (want.length !== got.length || !crypto.timingSafeEqual(want, got)) return null;
+  try {
+    const p = JSON.parse(Buffer.from(body, 'base64url').toString());
+    const name = validName(p.n);
+    if (!name || typeof p.i !== 'string' || !Number.isInteger(p.g) || !Number.isInteger(p.c)) return null;
+    if (p.g < 0 || p.g >= AVATAR_GLYPHS || p.c < 0 || p.c >= AVATAR_COLORS) return null;
+    return { pid: p.i, name, g: p.g, c: p.c };
+  } catch (e) { return null; }
+}
+
+const signups = new Map(); // ip -> { start, n }
+function signupAllowed(ip) {
+  const now = Date.now();
+  let r = signups.get(ip);
+  if (!r || now - r.start > 3600000) { r = { start: now, n: 0 }; signups.set(ip, r); }
+  r.n++;
+  return r.n <= MAX_SIGNUPS_PER_IP;
+}
+setInterval(() => { const t = Date.now(); for (const [k, v] of signups) if (t - v.start > 3600000) signups.delete(k); }, 600000).unref();
 
 function num(v, min, max) {
   return typeof v === 'number' && Number.isFinite(v) && v >= min && v <= max;
 }
 
-wss.on('connection', (ws) => {
+wss.on('connection', (ws, req) => {
+  const fwd = String((req && req.headers && req.headers['x-forwarded-for']) || '').split(',')[0].trim();
+  const ip = fwd || (req && req.socket && req.socket.remoteAddress) || '?';
   const c = {
-    id: 0, ws, room: null, name: 'Ospite', color: '#A78BFA',
-    mic: false, radar: false, ghost: false, loc: null,
+    id: 0, ws, room: null, pid: '', name: 'Ospite', g: 0, c: 0,
+    mic: false, radar: false, ghost: false, loc: null, signups: 0,
     lastLoc: 0, locTimer: null, winStart: Date.now(), winBytes: 0, alive: true,
   };
   ws.on('pong', () => { c.alive = true; });
@@ -155,11 +225,24 @@ wss.on('connection', (ws) => {
     try { m = JSON.parse(data.toString()); } catch (e) { return; }
     if (!m || typeof m.t !== 'string') return;
 
+    if (m.t === 'register') {
+      // crea il profilo: nome e avatar si scelgono una volta sola, poi li firma il server
+      const name = validName(m.name);
+      if (!name) return send(c, JSON.stringify({ t: 'error', code: 'bad_name' }));
+      const g = Number.isInteger(m.g) && m.g >= 0 && m.g < AVATAR_GLYPHS ? m.g : -1;
+      const col = Number.isInteger(m.c) && m.c >= 0 && m.c < AVATAR_COLORS ? m.c : -1;
+      if (g < 0 || col < 0) return send(c, JSON.stringify({ t: 'error', code: 'bad_avatar' }));
+      if (++c.signups > 3 || !signupAllowed(ip)) return send(c, JSON.stringify({ t: 'error', code: 'busy' }));
+      return send(c, JSON.stringify({ t: 'profile', token: makeToken(name, g, col), name, g, c: col }));
+    }
+
     if (m.t === 'join') {
       const roomId = String(m.room || '').toLowerCase();
       if (!/^[a-z0-9]+(-[a-z0-9]+)*$/.test(roomId) || roomId.length < 3 || roomId.length > 48) {
         return send(c, JSON.stringify({ t: 'error', code: 'bad_room' }));
       }
+      const prof = readToken(m.token);
+      if (!prof) return send(c, JSON.stringify({ t: 'error', code: m.token ? 'bad_profile' : 'need_profile' }));
       leave(c);
       let room = rooms.get(roomId);
       if (!room) {
@@ -168,13 +251,12 @@ wss.on('connection', (ws) => {
       }
       if (room.size >= MAX_ROOM_SIZE) return send(c, JSON.stringify({ t: 'error', code: 'full' }));
       c.id = newId();
-      c.name = cleanName(m.name);
-      c.color = /^#[0-9a-fA-F]{6}$/.test(m.color || '') ? m.color : '#A78BFA';
+      c.pid = prof.pid; c.name = prof.name; c.g = prof.g; c.c = prof.c;
       c.mic = false; c.radar = false; c.ghost = false; c.loc = null;
       c.room = roomId;
       room.set(c.id, c);
       rooms.set(roomId, room);
-      send(c, JSON.stringify({ t: 'welcome', id: c.id, room: roomId, members: [...room.values()].map(publicMember) }));
+      send(c, JSON.stringify({ t: 'welcome', id: c.id, room: roomId, members: membersOf(room) }));
       broadcastMembers(roomId);
       return;
     }

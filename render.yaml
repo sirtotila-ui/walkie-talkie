@@ -7,3 +7,6 @@ services:
     buildCommand: npm install --omit=dev
     startCommand: npm start
     healthCheckPath: /health
+    envVars:
+      - key: PROFILE_SECRET # chiave che firma i profili (nome e avatar): la genera Render una volta sola
+        generateValue: true
